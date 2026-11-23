@@ -324,6 +324,10 @@ final class IslandController: ObservableObject {
     /// Hovering a compact alert opens its peek only after a short hold, so
     /// a quick hover-and-swipe-up can dismiss it from the wings.
     private var hoverPeekTask: Task<Void, Never>?
+    /// Hovering the empty notch expands it only after resting a second.
+    private var idleExpandTask: Task<Void, Never>?
+    /// The peek shown by a swipe down lasts only while the pointer is on it.
+    private var peekFollowsPointer = false
     private var holds: Set<HoldReason> = []
 
     init(geometry: NotchGeometry) {
@@ -348,6 +352,9 @@ final class IslandController: ObservableObject {
         else if state == .expanded, selectedTab == .calendar { base = layout.expandedCalendar }
         else { base = layout.metrics(for: state) }
         if state == .compact, dismissing { return layout.idle }
+        // Hovering the empty notch: it grows a little (blank), a hint that
+        // it'll open, or that a tucked-away activity can be swiped back down.
+        if state == .idle, isHovering, !Motion.reduceMotion { return layout.switcher(from: base) }
         return state == .compact && switcherOpen ? layout.switcher(from: base) : base
     }
 
@@ -519,6 +526,7 @@ final class IslandController: ObservableObject {
         // Don't let a track change peek over a HUD or an alert.
         if let p = primary, p.id != id, p.isTransient, p.priority > a.priority { return }
         let wasPeek = state == .peek && peekActivity != id
+        peekFollowsPointer = false
         peekActivity = id
         go(to: .peek)
         // Already peeking something else: resize to this peek's width.
@@ -539,6 +547,7 @@ final class IslandController: ObservableObject {
     }
 
     private func endPeek() {
+        peekFollowsPointer = false
         peekTask?.cancel()
         peekTask = nil
         if state == .peek { go(to: restingState) }
@@ -701,12 +710,21 @@ final class IslandController: ObservableObject {
     }
 
     /// Swipe down on the notch: tucked-away activities come back out.
+    /// Comes back through its peek (the full player for music), then
+    /// settles into the wings once the pointer leaves.
     func restoreMinimized() {
         guard !minimized.isEmpty, state < .peek, !dismissing else { return }
+        idleExpandTask?.cancel(); idleExpandTask = nil
+        let top = minimized.compactMap { activities[$0] }
+            .max { $0.priority != $1.priority ? $0.priority < $1.priority : $0.since < $1.since }
         minimized.removeAll()
         peekBlockedUntilLeave = true
         Haptics.tap()
         reevaluate()
+        if let top {
+            peek(top.id, duration: 2.5)
+            if state == .peek { peekFollowsPointer = true }
+        }
     }
 
     /// Notch → compact wings, sides leading, as `go(to:)` grows.
@@ -799,6 +817,10 @@ final class IslandController: ObservableObject {
             hoverTask = after(prefs.hoverDelay) { [weak self] in
                 guard let self else { return }
                 withAnimation(Motion.small) { self.isHovering = true }
+                if self.state == .idle {
+                    self.cancelMorph()
+                    withAnimation(Motion.wings) { self.shape = self.targetMetrics }
+                }
                 // Several activities: peek into the switcher first, and
                 // expand after a further second (armSwitcher).
                 if self.state == .compact, self.canPeek(self.primary) {
@@ -810,6 +832,15 @@ final class IslandController: ObservableObject {
                     // expanding to the music.
                     self.peekTask?.cancel()
                     self.peekTask = nil
+                } else if self.prefs.expandOnHover, self.state == .idle {
+                    // Nothing going on: rest a second before opening.
+                    self.idleExpandTask?.cancel()
+                    self.idleExpandTask = self.after(1.0) { [weak self] in
+                        guard let self else { return }
+                        self.idleExpandTask = nil
+                        guard self.pointerInside, self.state == .idle, !self.dismissing else { return }
+                        self.expand()
+                    }
                 } else if self.prefs.expandOnHover, self.state != .drop {
                     self.expand()
                 }
@@ -821,6 +852,8 @@ final class IslandController: ObservableObject {
             hoverTask?.cancel()
             hoverPeekTask?.cancel()
             hoverPeekTask = nil
+            idleExpandTask?.cancel()
+            idleExpandTask = nil
             switcherOpenTask?.cancel()
             switcherOpenTask = nil
             if switcherOpen {
@@ -829,7 +862,13 @@ final class IslandController: ObservableObject {
                 // absorbs a pointer skimming the edge.
                 switcherCloseTask = after(0.15) { [weak self] in self?.setSwitcher(false) }
             }
-            if isHovering { withAnimation(Motion.expand) { isHovering = false } }
+            if isHovering {
+                withAnimation(Motion.expand) { isHovering = false }
+                if state == .idle {
+                    cancelMorph()
+                    withAnimation(Motion.wings) { shape = targetMetrics }
+                }
+            }
             if !holds.isEmpty { return }
             if state == .expanded {
                 // Leaving the open island closes it at once.
@@ -838,9 +877,13 @@ final class IslandController: ObservableObject {
             } else if state == .drop {
                 collapseTask?.cancel()
                 collapseTask = after(prefs.collapseDelay) { [weak self] in self?.collapse() }
-            } else if state == .peek && peekTask == nil {
-                // The peek was held by the pointer; let it go now.
-                collapseTask = after(0.6) { [weak self] in self?.endPeek() }
+            } else if state == .peek && (peekTask == nil || peekFollowsPointer) {
+                // The peek was held by the pointer (or brought back by a
+                // swipe down); let it go now.
+                peekTask?.cancel()
+                peekTask = nil
+                collapseTask?.cancel()
+                collapseTask = after(peekFollowsPointer ? 0.25 : 0.6) { [weak self] in self?.endPeek() }
             }
         }
     }
