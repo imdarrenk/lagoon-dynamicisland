@@ -1,0 +1,97 @@
+import AppKit
+
+/// Status-bar icon and a short menu: expand, clipboard history, Settings,
+/// debug triggers and Quit. Preferences live in the Settings window.
+@MainActor
+final class MenuBarController: NSObject, NSMenuDelegate {
+    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let windowManager: IslandWindowManager
+    private let openSettings: () -> Void
+    private var controller: IslandController { windowManager.controller }
+
+    init(windowManager: IslandWindowManager, openSettings: @escaping () -> Void) {
+        self.windowManager = windowManager
+        self.openSettings = openSettings
+        super.init()
+        if let button = statusItem.button {
+            let image = NSImage(systemSymbolName: "capsule.fill", accessibilityDescription: "Dynamic Lake")
+            image?.isTemplate = true
+            button.image = image?.withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+        }
+        let menu = NSMenu()
+        menu.delegate = self
+        statusItem.menu = menu
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+
+        menu.addItem(item(controller.state == .expanded ? "Collapse Island" : "Expand Island",
+                          #selector(toggleExpanded)))
+        if Preferences.shared.clipboardHistoryEnabled {
+            let open = item("Clipboard History", #selector(openHistory), key: "v")
+            open.keyEquivalentModifierMask = [.command, .option]
+            menu.addItem(open)
+        }
+
+        // Only what needs attention surfaces here; everything else lives
+        // in Settings.
+        let prefs = Preferences.shared
+        if prefs.hudEnabled && windowManager.modules.hud.needsPermission {
+            menu.addItem(.separator())
+            let grant = item("Allow Accessibility for Volume & Brightness…", #selector(grantAccessibility))
+            grant.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)
+            menu.addItem(grant)
+        }
+
+        menu.addItem(.separator())
+        menu.addItem(item("Settings…", #selector(openSettingsWindow), key: ","))
+        menu.addItem(debugMenuItem())
+        menu.addItem(.separator())
+        menu.addItem(item("Quit Dynamic Lake", #selector(quit), key: "q"))
+    }
+
+    private func debugMenuItem() -> NSMenuItem {
+        let root = NSMenuItem(title: "Debug", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        sub.addItem(item("Simulate Charging Alert (takeover)", #selector(simulateAlert)))
+        sub.addItem(item("Simulate Meeting Soon", #selector(simulateMeeting)))
+        sub.addItem(item("Simulate Download", #selector(simulateDownload)))
+        sub.addItem(item("Show Now Playing Peek", #selector(showPeek)))
+        sub.addItem(.separator())
+        sub.addItem(item("Simulate Plugged In", #selector(simulatePlugged)))
+        sub.addItem(item("Simulate Low Battery", #selector(simulateLow)))
+        sub.addItem(item("Simulate Unplugged", #selector(simulateUnplugged)))
+        sub.addItem(item("Simulate Device Connected (cycles)", #selector(simulateAirPods)))
+        sub.addItem(item("Simulate Device Disconnected", #selector(simulateAirPodsGone)))
+        sub.addItem(item("Simulate Device Low Battery", #selector(simulateAirPodsLow)))
+        root.submenu = sub
+        return root
+    }
+
+    private func item(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.target = self
+        return item
+    }
+
+    @objc private func toggleExpanded() { controller.toggleExpanded() }
+    @objc private func simulateAlert() {
+        controller.register(Activity(id: .demoAlert, priority: .charging, lifetime: 3))
+    }
+    @objc private func simulateMeeting() { windowManager.modules.calendar.simulateHeadsUp() }
+    @objc private func simulateDownload() { windowManager.modules.downloads.simulate() }
+    @objc private func showPeek() {
+        if controller.isActive(.nowPlaying) { controller.peek(.nowPlaying) }
+    }
+    @objc private func grantAccessibility() { windowManager.modules.hud.showPermissionPrompt() }
+    @objc private func simulatePlugged() { windowManager.modules.battery.simulate(.pluggedIn) }
+    @objc private func simulateLow() { windowManager.modules.battery.simulate(.low(20)) }
+    @objc private func simulateUnplugged() { windowManager.modules.battery.simulate(.unplugged) }
+    @objc private func simulateAirPods() { windowManager.modules.bluetooth.simulate(.connected) }
+    @objc private func simulateAirPodsGone() { windowManager.modules.bluetooth.simulate(.disconnected) }
+    @objc private func simulateAirPodsLow() { windowManager.modules.bluetooth.simulate(.lowBattery) }
+    @objc private func openHistory() { windowManager.openClipboardHistory() }
+    @objc private func openSettingsWindow() { openSettings() }
+    @objc private func quit() { NSApp.terminate(nil) }
+}

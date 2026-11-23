@@ -1,0 +1,45 @@
+import AppKit
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var windowManager: IslandWindowManager?
+    private var menuBar: MenuBarController?
+    private var settings: SettingsWindowController?
+    private var onboarding: OnboardingWindowController?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let prefs = Preferences.shared
+        let firstRun = !prefs.onboardingDone
+        // The tour asks for Accessibility itself; don't also pop the
+        // standalone explainer when the HUD starts.
+        if firstRun { prefs.accessibilityPromptShown = true }
+
+        let manager = IslandWindowManager()
+        manager.start()
+        windowManager = manager
+
+        let onboarding = OnboardingWindowController(modules: manager.modules)
+        self.onboarding = onboarding
+        let settings = SettingsWindowController { [weak manager, weak onboarding] in
+            SettingsView(modules: manager!.modules,
+                         selectDisplay: { manager?.selectDisplay($0) },
+                         openClipboardHistory: { manager?.openClipboardHistory() },
+                         showOnboarding: { onboarding?.show() })
+        }
+        self.settings = settings
+        menuBar = MenuBarController(windowManager: manager, openSettings: { settings.show() })
+
+        if firstRun { onboarding.show() }
+    }
+
+    /// Opening the app again from Finder or Spotlight shows Settings (the
+    /// app has no Dock icon or main window).
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        settings?.show()
+        return false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        windowManager?.stop()
+    }
+}

@@ -1,0 +1,379 @@
+import Carbon.HIToolbox
+import AppKit
+import SwiftUI
+
+/// Owns the island panel: picks the screen, positions the panel on the notch,
+/// keeps it there across display changes / sleep / Spaces, and routes the
+/// pointer (hover, click-through, click-outside) to the controller.
+@MainActor
+final class IslandWindowManager {
+    let controller: IslandController
+    let modules: ModuleHub
+    private let prefs = Preferences.shared
+    private var panel: IslandPanel?
+    private var eventMonitors: [Any] = []
+    private var observers: [NSObjectProtocol] = []
+    private var refreshTask: Task<Void, Never>?
+    private var hotKey: HotKey?
+    private var stateSink: Any?
+
+    // Global drag detection.
+    private let dragPasteboard = NSPasteboard(name: .drag)
+    private var dragCountAtMouseDown = 0
+    private var dragQualified = false
+    private var releaseTimer: Timer?
+
+    // Two-finger tab swipe: one switch per stretch of travel, so a long
+    // swipe steps through several tabs; reversing switches back.
+    private var swipeDX: CGFloat = 0
+    private var swipeDY: CGFloat = 0
+    private var swipeDone = false
+    private var swipeLastStep = 0
+    private var swipeScroller: NSScrollView?
+    private var swipeScrollerOrigin: CGPoint = .zero
+
+    init() {
+        let screen = Self.resolveScreen(preferred: Preferences.shared.displayID)
+        let geometry = screen.map(NotchGeometry.detect(for:))
+            ?? NotchGeometry(screenFrame: .zero, notchSize: NotchGeometry.fallbackNotchSize,
+                             notchCenterX: 0, hasNotch: false, backingScale: 2, displayID: 0)
+        controller = IslandController(geometry: geometry)
+        modules = ModuleHub(controller: controller)
+    }
+
+    func start() {
+        buildPanel()
+        reposition()
+        installEventMonitors()
+        installObservers()
+        modules.start()
+        modules.drop.hostView = panel?.contentView
+        modules.shelfUI.wantsKeyboard = { [weak self] in self?.focusSearch() }
+        modules.calendar.takeKeyboard = { [weak self] in self?.takeKeyboard() }
+        modules.calendar.releaseKeyboard = { [weak self] in self?.relinquishKey() }
+        // ⌥⌘V: clipboard history in the island.
+        hotKey = HotKey(keyCode: kVK_ANSI_V, modifiers: cmdKey | optionKey) { [weak self] in
+            MainActor.assumeIsolated { self?.openClipboardHistory() }
+        }
+        islandLog.info("hotkey ⌥⌘V \(self.hotKey == nil ? "FAILED" : "registered", privacy: .public)")
+        stateSink = controller.$state.removeDuplicates().sink { [weak self] state in
+            MainActor.assumeIsolated {
+                if state != .expanded { self?.relinquishKey() }
+            }
+        }
+    }
+
+    // MARK: Screen choice
+
+    static func resolveScreen(preferred id: UInt32) -> NSScreen? {
+        let screens = NSScreen.screens
+        if id != 0, let match = screens.first(where: { $0.displayID == id }) { return match }
+        return screens.first(where: \.hasNotch) ?? screens.first
+    }
+
+    func selectDisplay(_ id: UInt32) {
+        prefs.displayID = id
+        reposition()
+    }
+
+    // MARK: Panel
+
+    private func buildPanel() {
+        let size = controller.layout.canvasSize
+        let panel = IslandPanel(contentRect: NSRect(origin: .zero, size: size))
+        let root = IslandRootView(controller: controller, modules: modules)
+        let host = IslandHostingView(rootView: root)
+        host.dropHandler = modules.drop
+        host.onDragMoved = { [weak self] in self?.pointerMoved() }
+        host.frame = NSRect(origin: .zero, size: size)
+        host.autoresizingMask = [.width, .height]
+        panel.contentView = host
+        self.panel = panel
+    }
+
+    /// Re-detects the notch and pins the panel's top edge to the screen's top
+    /// edge, centred on the notch. Safe to call any number of times.
+    func reposition() {
+        guard let panel else { return }
+        guard let screen = Self.resolveScreen(preferred: prefs.displayID) else {
+            panel.orderOut(nil)
+            return
+        }
+        let geometry = NotchGeometry.detect(for: screen)
+        controller.updateGeometry(geometry)
+
+        let size = controller.layout.canvasSize
+        // Align to the backing pixel grid so the shape edges stay crisp.
+        let scale = geometry.backingScale
+        let x = ((geometry.notchCenterX - size.width / 2) * scale).rounded() / scale
+        let frame = NSRect(x: x, y: geometry.screenFrame.maxY - size.height,
+                           width: size.width, height: size.height)
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
+        panel.orderFrontRegardless()
+    }
+
+    /// Display changes arrive in bursts; coalesce them.
+    private func scheduleRefresh(after delay: Double = 0.25) {
+        refreshTask?.cancel()
+        refreshTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.reposition()
+        }
+    }
+
+    // MARK: Pointer
+
+    private func installEventMonitors() {
+        // Mouse-moved/-down monitors need no special permission (only key
+        // events require Accessibility). The handler is cheap: one path test.
+        let moveMask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: moveMask, handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.pointerMoved() }
+        }) { eventMonitors.append(m) }
+
+        if let m = NSEvent.addLocalMonitorForEvents(matching: moveMask, handler: { [weak self] event in
+            MainActor.assumeIsolated { self?.pointerMoved() }
+            return event
+        }) { eventMonitors.append(m) }
+
+        // Clicks in other apps: collapse an expanded island.
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if event.type == .leftMouseDown { self.noteMouseDown() }
+                if !self.isPointerOnIsland() { self.controller.clickedOutside() }
+            }
+        }) { eventMonitors.append(m) }
+
+        if let m = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown, handler: { [weak self] event in
+            MainActor.assumeIsolated { self?.noteMouseDown() }
+            return event
+        }) { eventMonitors.append(m) }
+
+        // Two-finger horizontal swipe on the expanded island switches tabs.
+        if let m = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel, handler: { [weak self] event in
+            MainActor.assumeIsolated { self?.handleScroll(event) }
+            return event
+        }) { eventMonitors.append(m) }
+
+        // Drags from other apps.
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDragged, handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.dragMoved() }
+        }) { eventMonitors.append(m) }
+    }
+
+    // MARK: Tab swipe
+
+    private func handleScroll(_ event: NSEvent) {
+        // Trackpad gestures only (not mouse wheels), ignoring momentum.
+        guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty,
+              let panel, event.window === panel,
+              controller.state == .expanded || controller.switcherOpen
+                || (controller.isPointerInside && (controller.state == .compact || controller.state == .peek))
+                || (controller.isPointerInside && controller.state == .idle && controller.hasMinimized)
+        else { return }
+        let canStepTabs = controller.state == .expanded || controller.switcherOpen
+
+        if event.phase.contains(.began) {
+            swipeDX = 0; swipeDY = 0; swipeDone = false; swipeLastStep = 0
+            // A horizontally scrolling area under the fingers (the Shelf row)
+            // gets the swipe first; tabs switch only if it didn't move.
+            swipeScroller = horizontalScroller(at: event.locationInWindow, in: panel)
+            swipeScrollerOrigin = swipeScroller?.contentView.bounds.origin ?? .zero
+        }
+        guard !swipeDone, event.phase.contains(.changed) || event.phase.contains(.began) else { return }
+
+        swipeDX += event.scrollingDeltaX
+        swipeDY += event.scrollingDeltaY
+        // Swipe up on the hovered island (alert in the wings, its peek, or
+        // the switcher) dismisses the activity. Deltas follow the natural-
+        // scrolling setting; flip them back to finger direction.
+        if controller.state != .expanded, abs(swipeDY) > 30, abs(swipeDY) > abs(swipeDX) * 1.5 {
+            swipeDone = true
+            let fingersUp = event.isDirectionInvertedFromDevice ? swipeDY < 0 : swipeDY > 0
+            if fingersUp { controller.dismissPeeked() } else { controller.restoreMinimized() }
+            return
+        }
+        // The first switch comes quickly; carrying on the same way needs a
+        // longer stretch per extra tab, so a long swipe jumps several but a
+        // normal one never skips by accident. A reversal counts from the turn.
+        guard canStepTabs else { return }
+        // Fingers left go back towards Mirror, right on towards the Shelf.
+        let dir = swipeDX < 0 ? -1 : 1
+        let threshold: CGFloat = swipeLastStep == dir ? 170 : 75
+        guard abs(swipeDX) > threshold, abs(swipeDX) > abs(swipeDY) * 1.5 else { return }
+        if let s = swipeScroller, s.contentView.bounds.origin != swipeScrollerOrigin {
+            swipeDone = true   // the Shelf row scrolled: this gesture is its
+            return
+        }
+        let step = dir
+        swipeLastStep = step
+        swipeDX = 0; swipeDY = 0
+        if controller.state == .expanded { controller.stepTab(by: step) } else { controller.stepActivity(by: step) }
+    }
+
+    private func horizontalScroller(at point: NSPoint, in window: NSWindow) -> NSScrollView? {
+        guard let root = window.contentView,
+              var view = root.hitTest(root.superview?.convert(point, from: nil) ?? point) else { return nil }
+        while true {
+            if let sv = view as? NSScrollView, let doc = sv.documentView,
+               doc.frame.width > sv.contentView.bounds.width + 1 { return sv }
+            guard let parent = view.superview else { return nil }
+            view = parent
+        }
+    }
+
+    // MARK: Drag detection
+
+    /// The drag pasteboard's changeCount only moves when a real drag session
+    /// starts (not on window moves or text selection), so a new count since
+    /// mouse-down means "something is being dragged".
+    private func noteMouseDown() {
+        dragCountAtMouseDown = dragPasteboard.changeCount
+        dragQualified = false
+    }
+
+    private func dragMoved() {
+        guard prefs.shelfDropEnabled, let panel, panel.isVisible else { return }
+        let drop = modules.drop
+        guard !drop.internalDrag else { return }
+        if !dragQualified {
+            guard dragPasteboard.changeCount != dragCountAtMouseDown,
+                  ShelfCapture.isAcceptable(dragPasteboard) else { return }
+            dragQualified = true
+        }
+        let p = NSEvent.mouseLocation
+        let g = controller.geometry
+        let top = g.screenFrame.maxY
+        let dx = abs(p.x - g.notchCenterX)
+        let half = controller.layout.drop.width / 2
+        let near = top - p.y < 110 && dx < half + 60
+        let inArea = top - p.y < controller.layout.drop.height + 60 && dx < half + 100
+
+        if near {
+            drop.dragApproached()
+            startReleasePolling()
+        } else if drop.dragActive {
+            inArea ? drop.dragCameBack() : drop.dragLeftArea()
+        }
+    }
+
+    /// Mouse-up is delivered to the drag source, not to us; poll the button.
+    private func startReleasePolling() {
+        guard releaseTimer == nil else { return }
+        let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+                self.releaseTimer?.invalidate()
+                self.releaseTimer = nil
+                self.dragQualified = false
+                self.modules.drop.mouseReleased()
+                self.pointerMoved()
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        releaseTimer = t
+    }
+
+    // MARK: Keyboard (Shelf search)
+
+    func openClipboardHistory() {
+        modules.shelfUI.filter = .clipboard
+        modules.shelfUI.query = ""
+        controller.showShelf()
+        focusSearch()
+    }
+
+    /// Lets the panel take key status so the search field can be typed in.
+    func focusSearch() {
+        takeKeyboard()
+        modules.shelfUI.requestFocus()
+    }
+
+    /// Lets the island accept typing (search, new event) and holds it open.
+    func takeKeyboard() {
+        guard let panel else { return }
+        panel.allowsKey = true
+        panel.ignoresMouseEvents = false
+        panel.makeKeyAndOrderFront(nil)
+        controller.setHold(.search, true)
+    }
+
+    func relinquishKey() {
+        guard let panel, panel.allowsKey else { return }
+        controller.setHold(.search, false)
+        panel.allowsKey = false
+        if panel.hasKeyboard {
+            // Hand keyboard focus back to the app underneath.
+            panel.orderOut(nil)
+            panel.orderFrontRegardless()
+        }
+    }
+
+    private func isPointerOnIsland() -> Bool {
+        guard let panel else { return false }
+        let expanded = controller.state >= .drop
+        if controller.state == .expanded {
+            // The glass tab pill under the island.
+            let p = NSEvent.mouseLocation
+            let local = CGPoint(x: p.x - panel.frame.minX, y: panel.frame.maxY - p.y)
+            let pill = controller.layout.tabBarRect(canvasWidth: panel.frame.width,
+                                                    islandHeight: controller.expandedHeight)
+            if pill.insetBy(dx: -6, dy: -8).contains(local) { return true }
+        }
+        return HitTestMask.contains(
+            NSEvent.mouseLocation,
+            panelFrame: panel.frame,
+            metrics: controller.targetMetrics,
+            padding: expanded ? 4 : 10,
+            bottomPadding: expanded ? 6 : 8
+        )
+    }
+
+    private func pointerMoved() {
+        guard let panel, panel.isVisible else { return }
+        // Fast reject: only the top strip of the chosen screen matters.
+        let p = NSEvent.mouseLocation
+        let inside = panel.frame.insetBy(dx: -2, dy: -2).contains(p) && isPointerOnIsland()
+        // While typing in the search field the panel keeps taking clicks.
+        let takeEvents = inside || panel.allowsKey
+        if panel.ignoresMouseEvents == takeEvents { panel.ignoresMouseEvents = !takeEvents }
+        controller.pointerMoved(inside: inside)
+    }
+
+    // MARK: System notifications
+
+    private func installObservers() {
+        let nc = NotificationCenter.default
+        let wnc = NSWorkspace.shared.notificationCenter
+
+        observers.append(nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                        object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.scheduleRefresh() }
+        })
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
+                     NSWorkspace.activeSpaceDidChangeNotification] {
+            observers.append(wnc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.scheduleRefresh(after: 0.4) }
+            })
+        }
+        observers.append(wnc.addObserver(forName: NSWorkspace.willSleepNotification,
+                                         object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.controller.collapse() }
+        })
+    }
+
+    func stop() {
+        releaseTimer?.invalidate()
+        hotKey = nil
+        modules.stop()
+        eventMonitors.forEach(NSEvent.removeMonitor)
+        eventMonitors.removeAll()
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        observers.removeAll()
+        panel?.orderOut(nil)
+    }
+}

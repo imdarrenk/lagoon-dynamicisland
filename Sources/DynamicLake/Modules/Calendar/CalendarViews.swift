@@ -1,0 +1,708 @@
+import AppKit
+import SwiftUI
+
+extension CalendarEvent {
+    /// Calendar colour for icons.
+    var tint: Color { Color(nsColor: color) }
+    /// Lighter version for text on the dark tinted pill, so it stays legible.
+    var textTint: Color {
+        let c = color.usingColorSpace(.sRGB) ?? color
+        return Color(nsColor: c.blended(withFraction: 0.3, of: .white) ?? c)
+    }
+
+    var timeText: String {
+        isAllDay ? "All day" : start.formatted(date: .omitted, time: .shortened)
+    }
+}
+
+private let calendarRed = Color(red: 1, green: 0.27, blue: 0.23)
+
+/// The Calendar tab: the selected day and its events on the left, the month
+/// grid on the right.
+struct CalendarTabView: View {
+    @ObservedObject var service: CalendarService
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 18) {
+            ZStack(alignment: .topLeading) {
+                if service.composing {
+                    NewEventForm(service: service)
+                        .transition(.opacity.combined(with: .offset(y: 6)))
+                } else {
+                    DayColumn(service: service)
+                        .transition(.opacity.combined(with: .offset(y: -6)))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            MonthGrid(service: service)
+        }
+        .animation(Motion.small, value: service.composing)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onAppear { service.requestAccessIfNeeded() }
+        .onDisappear { service.endComposing() }
+    }
+}
+
+private struct DayColumn: View {
+    @ObservedObject var service: CalendarService
+
+    var body: some View {
+        let day = service.selectedDay
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(day.formatted(.dateTime.weekday(.abbreviated)).uppercased())
+                    .font(.system(size: 11, weight: .semibold))
+                    .tracking(0.4)
+                    .foregroundStyle(calendarRed)
+                Spacer(minLength: 4)
+                if service.access == .granted {
+                    Button { service.beginComposing() } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 22, height: 22)
+                            .background { GlassCircle() }
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(IslandButtonStyle())
+                    .help("New event on this day")
+                    .accessibilityLabel("New event")
+                }
+                if service.upcoming != nil {
+                    // Clears the heads-up showing in the closed island.
+                    Button { service.dismissHeadsUp() } label: {
+                        Label("Clear", systemImage: "bell.slash.fill")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .padding(.horizontal, 8)
+                            .frame(height: 20)
+                            .background { GlassCapsule(tint: .white.opacity(0.14), rim: 0.3) }
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(IslandButtonStyle())
+                    .help("Clear the event heads-up")
+                    .accessibilityLabel("Clear event heads-up")
+                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                }
+            }
+            .animation(Motion.small, value: service.upcoming != nil)
+            Text(day.formatted(.dateTime.day()))
+                .font(.system(size: 34, weight: .light).monospacedDigit())
+                .tracking(-0.8)
+                .foregroundStyle(.white)
+                .contentTransition(.numericText())
+                .padding(.top, -3)
+            content
+                .padding(.top, 4)
+        }
+        .animation(Motion.small, value: day)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch service.access {
+        case .unknown:
+            note("Calendar access needed", button: "Allow Access") { service.requestAccessIfNeeded() }
+        case .denied:
+            note("Calendar access is off", button: "Open Settings") { service.openPrivacySettings() }
+        case .granted:
+            if service.events.isEmpty {
+                Text(Calendar.current.isDateInToday(service.selectedDay) ? "No events today" : "No events")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.4))
+                    .padding(.top, 2)
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(service.events) { event in
+                            EventPill(event: event) { service.open(event) }
+                        }
+                    }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+        }
+    }
+
+    private func note(_ text: String, button: String, action: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            Text(text)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.white.opacity(0.45))
+            Button(action: action) {
+                Text(button)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 9)
+                    .frame(height: 20)
+                    .background { GlassCapsule(tint: .white.opacity(0.14), rim: 0.3) }
+            }
+            .buttonStyle(IslandButtonStyle())
+        }
+        .padding(.top, 2)
+    }
+}
+
+/// Quick new event on the selected day (pick another day in the grid):
+/// title, location, start and end or all day, and which calendar.
+/// Return adds, Escape cancels.
+private struct NewEventForm: View {
+    @ObservedObject var service: CalendarService
+
+    var body: some View {
+        let d = service.draft
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("NEW EVENT")
+                    .font(.system(size: 11, weight: .semibold))
+                    .tracking(0.4)
+                    .foregroundStyle(calendarRed)
+                Text(service.selectedDay.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.55))
+                Spacer(minLength: 4)
+                if let message = d.error {
+                    Text(message)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(calendarRed)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+
+            IslandTextField(text: $service.draft.title, placeholder: "Title",
+                            focusToken: service.focusToken,
+                            onSubmit: add, onCancel: { service.endComposing() },
+                            onMouseDown: { service.focusForTyping() })
+                .glassField()
+
+            IslandTextField(text: $service.draft.location, placeholder: "Location",
+                            focusToken: 0, autofocus: false,
+                            onSubmit: add, onCancel: { service.endComposing() },
+                            onMouseDown: { service.focusForTyping() })
+                .glassField()
+
+            HStack(spacing: 5) {
+                if d.allDay {
+                    Text("All day")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .transition(.opacity)
+                } else {
+                    TimeField(minute: d.start, label: "Start") { service.setDraftStart($0) }
+                    Text("–").font(.system(size: 11)).foregroundStyle(.white.opacity(0.4))
+                    TimeField(minute: d.end, label: "End") { service.setDraftEnd($0) }
+                    if d.overnight {
+                        Text("+1")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.5))
+                            .help("Ends the next day")
+                    }
+                }
+                Spacer(minLength: 4)
+                chip("All day", symbol: d.allDay ? "checkmark" : nil, on: d.allDay) {
+                    service.draft.allDay.toggle()
+                }
+            }
+            .frame(height: 22)
+
+            HStack(spacing: 6) {
+                CalendarMenu(service: service)
+                Spacer(minLength: 4)
+                Button { service.endComposing() } label: {
+                    Text("Cancel")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .padding(.horizontal, 10)
+                        .frame(height: 24)
+                        .background { GlassCapsule(tint: .white.opacity(0.1), rim: 0.3) }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(IslandButtonStyle())
+                Button(action: add) {
+                    Text("Add")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .frame(height: 24)
+                        .background { GlassCapsule(tint: calendarRed, rim: 0.3) }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(IslandButtonStyle())
+            }
+        }
+        .animation(Motion.small, value: d.allDay)
+        .animation(Motion.small, value: d.error)
+    }
+
+    private func add() {
+        service.saveDraft()
+        if !service.composing { Haptics.tap() }
+    }
+
+    private func chip(_ label: String, symbol: String? = nil, on: Bool,
+                      action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                if let symbol { Image(systemName: symbol).font(.system(size: 8.5, weight: .bold)) }
+                Text(label).font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(.white.opacity(on ? 1 : 0.6))
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background { GlassCapsule(tint: .white.opacity(on ? 0.2 : 0.08), rim: 0.3) }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(IslandButtonStyle())
+    }
+}
+
+/// A time of day: − / + nudge by 15 minutes, a click on the time lists
+/// every half hour.
+private struct TimeField: View {
+    let minute: Int
+    let label: String
+    let set: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            nudge(up: false)
+            Menu {
+                ForEach(0..<48, id: \.self) { i in
+                    Button(Self.format(i * 30)) { set(i * 30) }
+                }
+            } label: {
+                Text(Self.format(minute))
+                    .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .contentTransition(.numericText())
+                    .padding(.horizontal, 2)
+                    .frame(height: 22)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("\(label) time")
+            nudge(up: true)
+        }
+        .background { GlassCapsule(tint: .white.opacity(0.1), rim: 0.3) }
+        .animation(Motion.small, value: minute)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(label) \(Self.format(minute))")
+    }
+
+    private func nudge(up: Bool) -> some View {
+        Button {
+            // Lands on the quarter-hour grid, so 15:07 goes to 15:15 or 15:00.
+            let q = 15
+            set(up ? (minute / q + 1) * q : (minute % q == 0 ? minute - q : minute / q * q))
+        } label: {
+            Image(systemName: up ? "plus" : "minus")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(.white.opacity(0.6))
+                .frame(width: 18, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(IslandButtonStyle())
+    }
+
+    static func format(_ minute: Int) -> String {
+        let cal = Calendar.current
+        let date = cal.date(byAdding: .minute, value: NewEventDraft.wrap(minute), to: cal.startOfDay(for: .now)) ?? .now
+        return date.formatted(date: .omitted, time: .shortened)
+    }
+}
+
+/// Which calendar the event goes in, with its colour.
+private struct CalendarMenu: View {
+    @ObservedObject var service: CalendarService
+
+    var body: some View {
+        let choices = service.writableCalendars
+        let current = choices.first { $0.id == service.draft.calendarID } ?? choices.first
+        Menu {
+            ForEach(choices) { c in
+                Button { service.draft.calendarID = c.id } label: {
+                    if c.id == current?.id { Label(c.title, systemImage: "checkmark") } else { Text(c.title) }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Circle().fill(current?.color ?? .gray).frame(width: 7, height: 7)
+                Text(current?.title ?? "No calendar")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.45))
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background { GlassCapsule(tint: .white.opacity(0.08), rim: 0.3) }
+            .contentShape(Capsule())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .help("Calendar")
+        .accessibilityLabel("Calendar: \(current?.title ?? "none")")
+    }
+}
+
+/// Single-line AppKit text field for the island (it is a panel that only
+/// takes the keyboard on demand). Return submits, Escape cancels.
+struct IslandTextField: NSViewRepresentable {
+    @Binding var text: String
+    let placeholder: String
+    let focusToken: Int
+    var autofocus = true
+    let onSubmit: () -> Void
+    let onCancel: () -> Void
+    let onMouseDown: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> SearchTextField {
+        let f = SearchTextField(placeholder: placeholder)
+        f.delegate = context.coordinator
+        f.onMouseDown = onMouseDown
+        context.coordinator.lastToken = focusToken
+        if autofocus { f.focusWhenPossible() }
+        return f
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: SearchTextField, context: Context) -> CGSize? {
+        SearchTextField.size(for: proposal)
+    }
+
+    func updateNSView(_ f: SearchTextField, context: Context) {
+        context.coordinator.parent = self
+        if f.stringValue != text { f.stringValue = text }
+        if autofocus, context.coordinator.lastToken != focusToken {
+            context.coordinator.lastToken = focusToken
+            f.focusWhenPossible()
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: IslandTextField
+        var lastToken = 0
+
+        init(_ parent: IslandTextField) { self.parent = parent }
+
+        func controlTextDidChange(_ note: Notification) {
+            guard let f = note.object as? NSTextField else { return }
+            let value = f.stringValue
+            MainActor.assumeIsolated { parent.text = value }
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+            MainActor.assumeIsolated {
+                switch sel {
+                case #selector(NSResponder.insertNewline(_:)): parent.onSubmit(); return true
+                case #selector(NSResponder.cancelOperation(_:)): parent.onCancel(); return true
+                default: return false
+                }
+            }
+        }
+    }
+}
+
+/// Rounded capsule tinted with the calendar's colour.
+private struct EventPill: View {
+    let event: CalendarEvent
+    let action: () -> Void
+
+    var body: some View {
+        let past = !event.isAllDay && event.end < .now
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: event.symbol)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(event.tint)
+                    .frame(width: 12)
+                Text(event.title)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(event.textTint)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                if !event.isAllDay {
+                    Text(event.timeText)
+                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(event.textTint.opacity(0.6))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background { GlassCapsule(tint: event.tint.opacity(0.35), rim: 0.3) }
+            .contentShape(Capsule())
+            .opacity(past ? 0.5 : 1)
+        }
+        .buttonStyle(IslandButtonStyle())
+        .help([event.title, event.timeText, event.location].compactMap { $0 }.joined(separator: " · "))
+        .accessibilityLabel("\(event.title), \(event.timeText)")
+    }
+}
+
+/// Month label and a week grid. Today is a white disc, the selected day is
+/// red, weekends and the neighbouring months are dimmed.
+private struct MonthGrid: View {
+    @ObservedObject var service: CalendarService
+
+    private let cellW: CGFloat = 24
+    /// Month label plus the gap under it.
+    private let labelH: CGFloat = 16
+
+    var body: some View {
+        // Rows stretch to fill the island down to its bottom padding.
+        GeometryReader { g in
+            grid(height: g.size.height)
+        }
+        .frame(width: cellW * 7)
+        .frame(maxHeight: .infinity)
+    }
+
+    private func grid(height: CGFloat) -> some View {
+        let cal = Calendar.current
+        let weeks = Self.weeks(for: service.selectedDay, cal: cal)
+        let month = cal.component(.month, from: service.selectedDay)
+        let cellH = min(max((height - labelH) / CGFloat(weeks.count + 1), 16), 26)
+        return VStack(alignment: .trailing, spacing: 2) {
+            Button { service.selectToday() } label: {
+                Text(service.selectedDay.formatted(.dateTime.month(.abbreviated)).uppercased()
+                     .trimmingCharacters(in: .punctuationCharacters))
+                    .font(.system(size: 11, weight: .semibold))
+                    .tracking(0.4)
+                    .foregroundStyle(calendarRed)
+                    .padding(.trailing, 5)
+            }
+            .buttonStyle(IslandButtonStyle())
+            .help("Back to today")
+
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    ForEach(Array(Self.weekdaySymbols(cal).enumerated()), id: \.offset) { _, s in
+                        Text(s)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.4))
+                            .frame(width: cellW, height: cellH)
+                    }
+                }
+                ForEach(Array(weeks.enumerated()), id: \.offset) { _, week in
+                    HStack(spacing: 0) {
+                        ForEach(week, id: \.self) { day in
+                            cell(day, inMonth: cal.component(.month, from: day) == month, cal: cal, cellH: cellH)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .animation(Motion.small, value: service.selectedDay)
+    }
+
+    private func cell(_ day: Date, inMonth: Bool, cal: Calendar, cellH: CGFloat) -> some View {
+        let today = cal.isDateInToday(day)
+        let selected = cal.isDate(day, inSameDayAs: service.selectedDay)
+        let weekend = cal.isDateInWeekend(day)
+        let color: Color = today ? .black
+            : selected ? calendarRed
+            : !inMonth ? .white.opacity(0.22)
+            : weekend ? .white.opacity(0.42)
+            : .white.opacity(0.9)
+        return Button { service.selectedDay = cal.startOfDay(for: day) } label: {
+            Text(day.formatted(.dateTime.day()))
+                .font(.system(size: 10.5, weight: today || selected ? .semibold : .medium).monospacedDigit())
+                .foregroundStyle(color)
+                .frame(width: cellW, height: cellH)
+                .background {
+                    if today {
+                        let d = min(cellH + 1, cellW - 1)
+                        Circle().fill(.white).frame(width: d, height: d)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
+    }
+
+    /// M T W T F S S, starting on the locale's first weekday.
+    static func weekdaySymbols(_ cal: Calendar) -> [String] {
+        let s = cal.veryShortStandaloneWeekdaySymbols
+        let first = cal.firstWeekday - 1
+        return Array(s[first...] + s[..<first])
+    }
+
+    /// Whole weeks covering the month of `day`.
+    static func weeks(for day: Date, cal: Calendar) -> [[Date]] {
+        guard let month = cal.dateInterval(of: .month, for: day),
+              let count = cal.range(of: .day, in: .month, for: day)?.count else { return [] }
+        let offset = (cal.component(.weekday, from: month.start) - cal.firstWeekday + 7) % 7
+        guard let gridStart = cal.date(byAdding: .day, value: -offset, to: month.start) else { return [] }
+        let rows = Int((Double(offset + count) / 7).rounded(.up))
+        return (0..<rows).map { r in
+            (0..<7).compactMap { c in cal.date(byAdding: .day, value: r * 7 + c, to: gridStart) }
+        }
+    }
+}
+
+// MARK: Heads-up
+
+/// "Starts in 4:59": calendar glyph in the event's colour and a countdown.
+struct CalendarCompactView: View {
+    @ObservedObject var service: CalendarService
+    let layout: IslandLayout
+    @Environment(\.islandHovering) private var hovering
+
+    var body: some View {
+        if let e = service.upcoming {
+            WingsView(layout: layout) {
+                Image(systemName: "calendar")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(e.tint)
+            } trailing: {
+                ZStack {
+                    if hovering {
+                        // Hovering swaps the countdown for a clear button.
+                        Button { service.dismissHeadsUp() } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.85))
+                                .frame(width: 18, height: 18)
+                                .background(Circle().fill(.white.opacity(0.16)))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(IslandButtonStyle())
+                        .help("Clear heads-up")
+                        .accessibilityLabel("Clear heads-up")
+                        .transition(.opacity.combined(with: .scale(scale: 0.7)))
+                    } else {
+                        StartCountdown(start: e.start, size: 11)
+                            .foregroundStyle(e.textTint)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .transition(.opacity)
+                    }
+                }
+                .frame(width: layout.wingWidth - 6)
+                .animation(Motion.small, value: hovering)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("\(e.title) at \(e.timeText)")
+        }
+    }
+}
+
+private struct IslandHoveringKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private struct GlassReadyKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    /// The pointer is resting on the island.
+    var islandHovering: Bool {
+        get { self[IslandHoveringKey.self] }
+        set { self[IslandHoveringKey.self] = newValue }
+    }
+
+    /// The island has stopped morphing, so system Liquid Glass may draw.
+    var glassReady: Bool {
+        get { self[GlassReadyKey.self] }
+        set { self[GlassReadyKey.self] = newValue }
+    }
+}
+
+/// Counts down to `start`, then says "Now".
+struct StartCountdown: View {
+    let start: Date
+    var size: CGFloat
+
+    var body: some View {
+        TimelineView(.explicit([start])) { ctx in
+            if ctx.date >= start {
+                Text("Now")
+                    .font(.system(size: size, weight: .semibold))
+            } else {
+                Text(timerInterval: Date.now...start, countsDown: true)
+                    .font(.system(size: size, weight: .semibold).monospacedDigit())
+                    .multilineTextAlignment(.center)
+            }
+        }
+    }
+}
+
+struct CalendarPeekView: View {
+    @ObservedObject var service: CalendarService
+    let layout: IslandLayout
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Color.clear.frame(height: layout.notch.height)
+            if let e = service.upcoming {
+                HStack(spacing: 12) {
+                    Image(systemName: "calendar")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(e.tint)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(e.tint.opacity(0.2)))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(e.title)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(detail(e))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    StartCountdown(start: e.start, size: 16)
+                        .foregroundStyle(e.textTint)
+                        .fixedSize()
+                    Button { service.dismissHeadsUp() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.8))
+                            .frame(width: 24, height: 24)
+                            .background(Circle().fill(.white.opacity(0.14)))
+                    }
+                    .buttonStyle(IslandButtonStyle())
+                    .help("Clear heads-up")
+                    .accessibilityLabel("Clear heads-up")
+                }
+                .padding(.horizontal, layout.peek.bottomRadius * 0.8)
+                .frame(height: layout.peekRow - 14)
+                .accessibilityElement(children: .combine)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(width: layout.peek.width, height: layout.peek.height)
+    }
+
+    private func detail(_ e: CalendarEvent) -> String {
+        let range = "\(e.start.formatted(date: .omitted, time: .shortened)) – \(e.end.formatted(date: .omitted, time: .shortened))"
+        return [range, e.location].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
+    }
+}
+
+struct CalendarBubbleView: View {
+    @ObservedObject var service: CalendarService
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: "calendar")
+            .font(.system(size: size * 0.42, weight: .semibold))
+            .foregroundStyle(service.upcoming?.tint ?? .red)
+    }
+}

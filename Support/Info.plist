@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Dynamic Lake</string>
+	<key>CFBundleExecutable</key>
+	<string>DynamicLake</string>
+	<key>CFBundleIdentifier</key>
+	<string>app.dynamiclake.DynamicLake</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Dynamic Lake</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.utilities</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>26.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Dynamic Lake reads the current track from Music or Spotify and sends play, pause and skip commands when the system Now Playing source is unavailable.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Dynamic Lake shows when AirPods and other Bluetooth devices connect, with their battery level.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Dynamic Lake shows your camera in the Mirror tab so you can check how you look. Video stays on your Mac and is never recorded.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Dynamic Lake shows today's events in the island and a heads-up before meetings start.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Dynamic Lake shows today's events in the island and a heads-up before meetings start.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Dynamic Lake shows the progress of downloads saved to your Downloads folder.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>Dynamic Lake</string>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+</dict>
+</plist>

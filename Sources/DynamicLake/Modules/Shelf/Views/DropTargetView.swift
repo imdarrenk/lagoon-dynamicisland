@@ -1,0 +1,273 @@
+import AppKit
+import SwiftUI
+
+/// The island while something is dragged towards it: Share and Hold tiles on
+/// the left (30 %), the drop zone on the right (70 %). On appear the zone
+/// starts full width and springs aside as the tiles slide in ("split").
+struct DropTargetView: View {
+    @ObservedObject var drop: DropCoordinator
+    let layout: IslandLayout
+
+    private let split = State(initialValue: false)
+
+    var body: some View {
+        let l = DropLayout(layout: layout, local: true)
+        let isSplit = split.wrappedValue || Motion.reduceMotion
+        let zone = isSplit ? l.zone : l.inner
+
+        ZStack(alignment: .topLeading) {
+            OptionTile(mode: .share, drop: drop)
+                .frame(width: l.shareTile.width, height: l.shareTile.height)
+                .offset(x: l.shareTile.minX - (isSplit ? 0 : 24), y: l.shareTile.minY)
+                .opacity(isSplit ? 1 : 0)
+                .blur(radius: isSplit ? 0 : 6)
+
+            OptionTile(mode: .hold, drop: drop)
+                .frame(width: l.holdTile.width, height: l.holdTile.height)
+                .offset(x: l.holdTile.minX - (isSplit ? 0 : 24), y: l.holdTile.minY)
+                .opacity(isSplit ? 1 : 0)
+                .blur(radius: isSplit ? 0 : 6)
+                .animation(Motion.bouncy.delay(0.05), value: isSplit)
+
+            DropZone(drop: drop)
+                .frame(width: zone.width, height: zone.height)
+                .offset(x: zone.minX, y: zone.minY)
+        }
+        .frame(width: l.island.width, height: l.island.height, alignment: .topLeading)
+        .onAppear {
+            // Let the island finish dropping open, then split.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                withAnimation(Motion.bouncy) { split.wrappedValue = true }
+            }
+        }
+    }
+}
+
+private struct OptionTile: View {
+    let mode: DropCoordinator.Mode
+    @ObservedObject var drop: DropCoordinator
+
+    var body: some View {
+        let hovered = drop.hovered == (mode == .share ? .share : .hold)
+        let chosen = drop.mode == mode
+        let dimmed = drop.mode != nil && !chosen
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+
+        HStack(spacing: 8) {
+            Image(systemName: mode.symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(chosen ? mode.tint : .white.opacity(0.75))
+                .frame(width: 18)
+            Text(mode.title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(chosen ? 1 : 0.75))
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(shape.fill(chosen ? mode.tint.opacity(hovered ? 0.32 : 0.2) : .white.opacity(hovered ? 0.14 : 0.07)))
+        .overlay(shape.strokeBorder(chosen ? mode.tint.opacity(0.7) : .white.opacity(0.1), lineWidth: 1))
+        .scaleEffect(hovered ? 1.04 : 1)
+        .opacity(dimmed ? 0.55 : 1)
+        .animation(Motion.small, value: hovered)
+        .animation(Motion.small, value: chosen)
+    }
+}
+
+private struct DropZone: View {
+    @ObservedObject var drop: DropCoordinator
+
+    var body: some View {
+        let tint = drop.mode?.tint ?? .white
+        let over = drop.hovered == .zone
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let showBorder = drop.phase == .idle || drop.phase == .hovering
+
+        ZStack {
+            shape.fill(tint.opacity(drop.mode == nil ? 0.04 : over ? 0.18 : 0.09))
+            shape.strokeBorder(tint.opacity(showBorder ? (drop.mode == nil ? 0.25 : 0.7) : 0),
+                               style: StrokeStyle(lineWidth: over ? 2 : 1.5, dash: [6, 5]))
+            content
+                .id(contentKey)
+                .transition(.tabContent)
+        }
+        .scaleEffect(over ? 1.02 : 1)
+        .animation(Motion.small, value: over)
+        .animation(Motion.small, value: drop.mode)
+        .animation(Motion.bouncy, value: drop.phase)
+    }
+
+    private var contentKey: String {
+        switch drop.phase {
+        case .idle, .hovering: "prompt-\(drop.mode?.title ?? "none")"
+        case .absorbing: "absorbing"
+        case .saved: "saved"
+        case .sharing: "sharing"
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch drop.phase {
+        case .idle, .hovering:
+            if let mode = drop.mode {
+                prompt(symbol: mode == .share ? "square.and.arrow.up.on.square" : "tray.and.arrow.down.fill",
+                       title: "Drop to \(mode.title)",
+                       subtitle: mode == .share ? "Then choose AirDrop, Mail…" : "Kept on your Shelf",
+                       tint: mode.tint)
+            } else {
+                prompt(symbol: "hand.point.left", title: "Hover Share or Hold",
+                       subtitle: "Or drop here to hold", tint: .white.opacity(0.7))
+            }
+        case .absorbing:
+            Color.clear
+        case .saved:
+            prompt(symbol: "checkmark.circle.fill", title: "Held \(drop.summary)",
+                   subtitle: "Click to open the Shelf", tint: DropCoordinator.Mode.hold.tint)
+        case .sharing:
+            ShareServiceRow(drop: drop)
+        }
+    }
+
+    private func prompt(symbol: String, title: String, subtitle: String, tint: Color) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .medium))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(tint)
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.92))
+                .lineLimit(1)
+            Text(subtitle)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.white.opacity(0.45))
+        }
+        .padding(.horizontal, 10)
+    }
+}
+
+/// AirDrop / Mail / Messages … plus "More" (the full system picker).
+private struct ShareServiceRow: View {
+    @ObservedObject var drop: DropCoordinator
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text("Share \(drop.summary)")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.white.opacity(0.55))
+                .lineLimit(1)
+            HStack(spacing: 6) {
+                ForEach(Array(drop.shareServices.enumerated()), id: \.offset) { _, service in
+                    serviceButton(title: service.title, image: service.image) { drop.share(with: service) }
+                }
+                serviceButton(title: "More", image: nil) { drop.showMoreServices() }
+            }
+        }
+        .padding(.horizontal, 8)
+    }
+
+    private func serviceButton(title: String, image: NSImage?, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Group {
+                    if let image {
+                        Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
+                    } else {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.8))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Circle().fill(.white.opacity(0.14)))
+                    }
+                }
+                .frame(width: 30, height: 30)
+                Text(title)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(1)
+            }
+            .frame(width: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(IslandButtonStyle())
+        .help(title)
+    }
+}
+
+// MARK: Absorb animation
+
+/// Icons of the dropped items flying into the notch along a curve: they
+/// shrink, spin a little, blur and fade as they are "swallowed".
+struct AbsorbLayer: View {
+    @ObservedObject var drop: DropCoordinator
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(drop.flights) { flight in
+                AbsorbFlightView(flight: flight)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .allowsHitTesting(false)
+    }
+}
+
+private struct AbsorbFlightView: View {
+    let flight: DropCoordinator.Flight
+    private let progress = State(initialValue: CGFloat(0))
+
+    var body: some View {
+        icon
+            .frame(width: 44, height: 44)
+            .modifier(FlightPath(progress: progress.wrappedValue, start: flight.start, end: flight.end))
+            .onAppear {
+                let anim: Animation = Motion.reduceMotion
+                    ? .easeIn(duration: 0.25)
+                    : .timingCurve(0.5, 0, 0.9, 0.4, duration: 0.5)
+                withAnimation(anim.delay(flight.delay)) { progress.wrappedValue = 1 }
+            }
+    }
+
+    @ViewBuilder
+    private var icon: some View {
+        if let image = flight.image {
+            Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .shadow(color: .black.opacity(0.4), radius: 4, y: 2)
+        } else {
+            Image(systemName: flight.symbol)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 40)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.white.opacity(0.18)))
+        }
+    }
+}
+
+/// Position along a quadratic curve (up and in towards the notch), with
+/// shrink / spin / blur / fade, all from one animatable progress value.
+private struct FlightPath: ViewModifier, Animatable {
+    var progress: CGFloat
+    let start: CGPoint
+    let end: CGPoint
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let t = progress
+        let control = CGPoint(x: start.x + (end.x - start.x) * 0.25, y: end.y + 10)
+        let u = 1 - t
+        let x = u * u * start.x + 2 * u * t * control.x + t * t * end.x
+        let y = u * u * start.y + 2 * u * t * control.y + t * t * end.y
+        return content
+            .scaleEffect(1 - 0.85 * t)
+            .rotationEffect(.degrees(Double(t) * 25))
+            .blur(radius: t * 3)
+            .opacity(t < 0.7 ? 1 : Double((1 - t) / 0.3))
+            .position(x: x, y: y)
+    }
+}

@@ -1,0 +1,25 @@
+# XcodeGen spec — only needed if you install Xcode later:
+#   xcodegen generate && open DynamicLake.xcodeproj
+name: DynamicLake
+options:
+  bundleIdPrefix: app.dynamiclake
+  deploymentTarget:
+    macOS: "26.0"
+targets:
+  DynamicLake:
+    type: application
+    platform: macOS
+    sources:
+      - Sources/DynamicLake
+    info:
+      path: Support/Info.plist
+    entitlements:
+      path: Support/DynamicLake.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.dynamiclake.DynamicLake
+        PRODUCT_NAME: DynamicLake
+        SWIFT_VERSION: "5.0"
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_IDENTITY: "-"
+        ARCHS: arm64

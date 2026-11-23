@@ -1,0 +1,138 @@
+import Foundation
+import Combine
+
+/// User preferences backed by UserDefaults, edited in the Settings window
+/// (`SettingsView`). Every change applies immediately.
+final class Preferences: ObservableObject {
+    static let shared = Preferences()
+    private let defaults = UserDefaults.standard
+
+    /// 0 = automatic (built-in notched display, else the primary display).
+    @Published var displayID: UInt32 { didSet { defaults.set(Int(displayID), forKey: Keys.displayID) } }
+    /// Seconds the pointer must rest on the notch before it "breathes".
+    @Published var hoverDelay: Double { didSet { defaults.set(hoverDelay, forKey: Keys.hoverDelay) } }
+    /// Seconds after the pointer leaves the expanded island before it collapses.
+    @Published var collapseDelay: Double { didSet { defaults.set(collapseDelay, forKey: Keys.collapseDelay) } }
+    /// Expand on hover instead of on click.
+    @Published var expandOnHover: Bool { didSet { defaults.set(expandOnHover, forKey: Keys.expandOnHover) } }
+    /// Multiplier for animation speed (1 = spec, 1.5 = faster).
+    @Published var animationSpeed: Double { didSet { defaults.set(animationSpeed, forKey: Keys.animationSpeed) } }
+
+    /// Now Playing module on/off.
+    @Published var nowPlayingEnabled: Bool { didSet { defaults.set(nowPlayingEnabled, forKey: Keys.nowPlayingEnabled) } }
+    /// Brief "track changed" peek when a new song starts.
+    /// Seconds a paused track stays in the compact island before it leaves.
+    @Published var pausedLinger: Double { didSet { defaults.set(pausedLinger, forKey: Keys.pausedLinger) } }
+
+    /// Island becomes a drop target while dragging something towards it.
+    @Published var shelfDropEnabled: Bool { didSet { defaults.set(shelfDropEnabled, forKey: Keys.shelfDropEnabled) } }
+    /// Record the system clipboard into the Shelf's history.
+    @Published var clipboardHistoryEnabled: Bool { didSet { defaults.set(clipboardHistoryEnabled, forKey: Keys.clipboardHistoryEnabled) } }
+    /// Unpinned clipboard items kept.
+    @Published var clipboardHistoryLimit: Int { didSet { defaults.set(clipboardHistoryLimit, forKey: Keys.clipboardHistoryLimit) } }
+    /// Unpinned items expire after this many days (0 = never).
+    @Published var shelfRetentionDays: Int { didSet { defaults.set(shelfRetentionDays, forKey: Keys.shelfRetentionDays) } }
+    /// Bundle IDs whose clipboard is never recorded.
+    @Published var clipboardExcludedApps: [String] { didSet { defaults.set(clipboardExcludedApps, forKey: Keys.clipboardExcludedApps) } }
+
+    /// Replace the system volume / brightness overlay (needs Accessibility).
+    @Published var hudEnabled: Bool { didSet { defaults.set(hudEnabled, forKey: Keys.hudEnabled) } }
+    /// The Accessibility explainer was shown once already.
+    @Published var accessibilityPromptShown: Bool { didSet { defaults.set(accessibilityPromptShown, forKey: Keys.accessibilityPromptShown) } }
+    /// The first-launch tour was finished or closed.
+    @Published var onboardingDone: Bool { didSet { defaults.set(onboardingDone, forKey: Keys.onboardingDone) } }
+    /// Plugged in / unplugged / low / full alerts.
+    @Published var batteryAlertsEnabled: Bool { didSet { defaults.set(batteryAlertsEnabled, forKey: Keys.batteryAlertsEnabled) } }
+    /// Permanent battery percentage in the wings when nothing else shows.
+    @Published var batteryPercentWing: Bool { didSet { defaults.set(batteryPercentWing, forKey: Keys.batteryPercentWing) } }
+    /// AirPods / Bluetooth connect and disconnect alerts.
+    @Published var bluetoothEnabled: Bool { didSet { defaults.set(bluetoothEnabled, forKey: Keys.bluetoothEnabled) } }
+    /// Calendar tab data and the meeting-soon heads-up.
+    @Published var calendarEnabled: Bool { didSet { defaults.set(calendarEnabled, forKey: Keys.calendarEnabled) } }
+    @Published var calendarHeadsUp: Bool { didSet { defaults.set(calendarHeadsUp, forKey: Keys.calendarHeadsUp) } }
+    /// Browser download progress in the wings.
+    @Published var downloadsEnabled: Bool { didSet { defaults.set(downloadsEnabled, forKey: Keys.downloadsEnabled) } }
+    @Published var hapticsEnabled: Bool { didSet { defaults.set(hapticsEnabled, forKey: Keys.hapticsEnabled) } }
+    /// Blur and dim the rest of the screen while the island is expanded.
+    @Published var backdropBlur: Bool { didSet { defaults.set(backdropBlur, forKey: Keys.backdropBlur) } }
+
+    private enum Keys {
+        static let hudEnabled = "hudEnabled"
+        static let onboardingDone = "onboardingDone"
+        static let accessibilityPromptShown = "accessibilityPromptShown"
+        static let batteryAlertsEnabled = "batteryAlertsEnabled"
+        static let batteryPercentWing = "batteryPercentWing"
+        static let bluetoothEnabled = "bluetoothEnabled"
+        static let calendarEnabled = "calendarEnabled"
+        static let calendarHeadsUp = "calendarHeadsUp"
+        static let downloadsEnabled = "downloadsEnabled"
+        static let hapticsEnabled = "hapticsEnabled"
+        static let backdropBlur = "backdropBlur"
+        static let shelfDropEnabled = "shelfDropEnabled"
+        static let clipboardHistoryEnabled = "clipboardHistoryEnabled"
+        static let clipboardHistoryLimit = "clipboardHistoryLimit"
+        static let shelfRetentionDays = "shelfRetentionDays"
+        static let clipboardExcludedApps = "clipboardExcludedApps"
+        static let nowPlayingEnabled = "nowPlayingEnabled"
+        static let pausedLinger = "pausedLinger"
+        static let displayID = "displayID"
+        static let hoverDelay = "hoverDelay"
+        static let collapseDelay = "collapseDelay"
+        static let expandOnHover = "expandOnHover"
+        static let animationSpeed = "animationSpeed"
+    }
+
+    private init() {
+        defaults.register(defaults: [
+            Keys.displayID: 0,
+            Keys.hudEnabled: true,
+            Keys.accessibilityPromptShown: false,
+            Keys.onboardingDone: false,
+            Keys.batteryAlertsEnabled: true,
+            Keys.batteryPercentWing: false,
+            Keys.bluetoothEnabled: true,
+            Keys.calendarEnabled: true,
+            Keys.calendarHeadsUp: true,
+            Keys.downloadsEnabled: true,
+            Keys.hapticsEnabled: true,
+            Keys.backdropBlur: true,
+            Keys.hoverDelay: 0.08,
+            Keys.collapseDelay: 0.35,
+            Keys.expandOnHover: false,
+            Keys.animationSpeed: 1.0,
+            Keys.nowPlayingEnabled: true,
+            Keys.pausedLinger: 20.0,
+            Keys.shelfDropEnabled: true,
+            Keys.clipboardHistoryEnabled: true,
+            Keys.clipboardHistoryLimit: 50,
+            Keys.shelfRetentionDays: 7,
+            Keys.clipboardExcludedApps: [
+                "com.apple.keychainaccess", "com.apple.Passwords", "com.1password.1password",
+                "com.agilebits.onepassword7", "com.bitwarden.desktop", "com.lastpass.LastPass",
+            ],
+        ])
+        hudEnabled = defaults.bool(forKey: Keys.hudEnabled)
+        accessibilityPromptShown = defaults.bool(forKey: Keys.accessibilityPromptShown)
+        onboardingDone = defaults.bool(forKey: Keys.onboardingDone)
+        batteryAlertsEnabled = defaults.bool(forKey: Keys.batteryAlertsEnabled)
+        batteryPercentWing = defaults.bool(forKey: Keys.batteryPercentWing)
+        bluetoothEnabled = defaults.bool(forKey: Keys.bluetoothEnabled)
+        calendarEnabled = defaults.bool(forKey: Keys.calendarEnabled)
+        calendarHeadsUp = defaults.bool(forKey: Keys.calendarHeadsUp)
+        downloadsEnabled = defaults.bool(forKey: Keys.downloadsEnabled)
+        hapticsEnabled = defaults.bool(forKey: Keys.hapticsEnabled)
+        backdropBlur = defaults.bool(forKey: Keys.backdropBlur)
+        displayID = UInt32(truncatingIfNeeded: defaults.integer(forKey: Keys.displayID))
+        hoverDelay = defaults.double(forKey: Keys.hoverDelay)
+        collapseDelay = defaults.double(forKey: Keys.collapseDelay)
+        expandOnHover = defaults.bool(forKey: Keys.expandOnHover)
+        animationSpeed = max(0.25, defaults.double(forKey: Keys.animationSpeed))
+        nowPlayingEnabled = defaults.bool(forKey: Keys.nowPlayingEnabled)
+        pausedLinger = defaults.double(forKey: Keys.pausedLinger)
+        shelfDropEnabled = defaults.bool(forKey: Keys.shelfDropEnabled)
+        clipboardHistoryEnabled = defaults.bool(forKey: Keys.clipboardHistoryEnabled)
+        clipboardHistoryLimit = max(5, defaults.integer(forKey: Keys.clipboardHistoryLimit))
+        shelfRetentionDays = defaults.integer(forKey: Keys.shelfRetentionDays)
+        clipboardExcludedApps = defaults.stringArray(forKey: Keys.clipboardExcludedApps) ?? []
+    }
+}
