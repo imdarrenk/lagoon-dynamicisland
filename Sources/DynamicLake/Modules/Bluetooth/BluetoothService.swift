@@ -58,7 +58,11 @@ final class BluetoothService: NSObject, ObservableObject, CBCentralManagerDelega
     /// once it's charged back above 25%.
     private var warnedAt: [String: Int] = [:]
     private var lowBatteryTask: Task<Void, Never>?
-    private static let warnLevels = [20, 10]
+    /// The chosen level, then half of it.
+    private var warnLevels: [Int] {
+        let first = prefs.deviceLowBatteryLevel
+        return [first, max(5, first / 2)]
+    }
     /// Only used to ask for Bluetooth permission without blocking.
     private var authManager: CBCentralManager?
 
@@ -285,11 +289,11 @@ final class BluetoothService: NSObject, ObservableObject, CBCentralManagerDelega
     @discardableResult
     private func noteLevel(_ address: String, _ level: Int?, warn: Bool) -> Bool {
         guard let level else { return false }
-        if level > 25 { warnedAt[address] = nil; return false }
-        let due = Self.warnLevels.filter { level <= $0 }.min()
+        if level > prefs.deviceLowBatteryLevel + 5 { warnedAt[address] = nil; return false }
+        let due = warnLevels.filter { level <= $0 }.min()
         guard let due, due < (warnedAt[address] ?? Int.max) else { return false }
         warnedAt[address] = due
-        return warn
+        return warn && prefs.deviceLowBattery
     }
 
     // MARK: Device details

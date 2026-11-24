@@ -55,6 +55,26 @@ final class Preferences: ObservableObject {
     @Published var hapticsEnabled: Bool { didSet { defaults.set(hapticsEnabled, forKey: Keys.hapticsEnabled) } }
     /// Blur and dim the rest of the screen while the island is expanded.
     @Published var backdropBlur: Bool { didSet { defaults.set(backdropBlur, forKey: Keys.backdropBlur) } }
+    /// Lock-to-unlock flourish in the notch when the Mac wakes or unlocks.
+    @Published var unlockAnimation: Bool { didSet { defaults.set(unlockAnimation, forKey: Keys.unlockAnimation) } }
+    /// A short latch click when the Mac locks.
+    @Published var lockSound: Bool { didSet { defaults.set(lockSound, forKey: Keys.lockSound) } }
+    /// Low-battery warnings for AirPods and other Bluetooth devices.
+    @Published var deviceLowBattery: Bool { didSet { defaults.set(deviceLowBattery, forKey: Keys.deviceLowBattery) } }
+    /// First warning level (%); a second comes at half of it.
+    @Published var deviceLowBatteryLevel: Int { didSet { defaults.set(deviceLowBatteryLevel, forKey: Keys.deviceLowBatteryLevel) } }
+    /// Seconds resting on the island before it opens (hover-to-open and
+    /// the switcher's open).
+    @Published var openDelay: Double { didSet { defaults.set(openDelay, forKey: Keys.openDelay) } }
+    /// Seconds resting on an activity's wings before it grows into its peek.
+    @Published var peekDelay: Double { didSet { defaults.set(peekDelay, forKey: Keys.peekDelay) } }
+    /// Mirror tab size, as a scale of the standard size.
+    @Published var mirrorSize: Double { didSet { defaults.set(mirrorSize, forKey: Keys.mirrorSize) } }
+    /// Minutes before a meeting that the heads-up appears.
+    @Published var meetingLeadMinutes: Int { didSet { defaults.set(meetingLeadMinutes, forKey: Keys.meetingLeadMinutes) } }
+    /// Status item in the menu bar (Settings stays reachable from the
+    /// Dock, Spotlight or the island's context menu without it).
+    @Published var showMenuBarIcon: Bool { didSet { defaults.set(showMenuBarIcon, forKey: Keys.showMenuBarIcon) } }
 
     private enum Keys {
         static let hudEnabled = "hudEnabled"
@@ -80,6 +100,15 @@ final class Preferences: ObservableObject {
         static let collapseDelay = "collapseDelay"
         static let expandOnHover = "expandOnHover"
         static let animationSpeed = "animationSpeed"
+        static let unlockAnimation = "unlockAnimation"
+        static let lockSound = "lockSound"
+        static let deviceLowBattery = "deviceLowBattery"
+        static let deviceLowBatteryLevel = "deviceLowBatteryLevel"
+        static let openDelay = "openDelay"
+        static let peekDelay = "peekDelay"
+        static let mirrorSize = "mirrorSize"
+        static let meetingLeadMinutes = "meetingLeadMinutes"
+        static let showMenuBarIcon = "showMenuBarIcon"
     }
 
     private init() {
@@ -100,6 +129,15 @@ final class Preferences: ObservableObject {
             Keys.collapseDelay: 0.35,
             Keys.expandOnHover: false,
             Keys.animationSpeed: 1.0,
+            Keys.unlockAnimation: true,
+            Keys.lockSound: true,
+            Keys.deviceLowBattery: true,
+            Keys.deviceLowBatteryLevel: 20,
+            Keys.openDelay: 1.0,
+            Keys.peekDelay: 0.6,
+            Keys.mirrorSize: 1.0,
+            Keys.meetingLeadMinutes: 10,
+            Keys.showMenuBarIcon: true,
             Keys.nowPlayingEnabled: true,
             Keys.pausedLinger: 20.0,
             Keys.shelfDropEnabled: true,
@@ -133,6 +171,15 @@ final class Preferences: ObservableObject {
         clipboardHistoryEnabled = defaults.bool(forKey: Keys.clipboardHistoryEnabled)
         clipboardHistoryLimit = max(5, defaults.integer(forKey: Keys.clipboardHistoryLimit))
         shelfRetentionDays = defaults.integer(forKey: Keys.shelfRetentionDays)
+        unlockAnimation = defaults.bool(forKey: Keys.unlockAnimation)
+        lockSound = defaults.bool(forKey: Keys.lockSound)
+        deviceLowBattery = defaults.bool(forKey: Keys.deviceLowBattery)
+        deviceLowBatteryLevel = min(50, max(5, defaults.integer(forKey: Keys.deviceLowBatteryLevel)))
+        openDelay = min(3, max(0.2, defaults.double(forKey: Keys.openDelay)))
+        peekDelay = min(2, max(0.1, defaults.double(forKey: Keys.peekDelay)))
+        mirrorSize = min(1.3, max(0.7, defaults.double(forKey: Keys.mirrorSize)))
+        meetingLeadMinutes = min(60, max(1, defaults.integer(forKey: Keys.meetingLeadMinutes)))
+        showMenuBarIcon = defaults.bool(forKey: Keys.showMenuBarIcon)
         clipboardExcludedApps = defaults.stringArray(forKey: Keys.clipboardExcludedApps) ?? []
     }
 }

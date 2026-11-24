@@ -101,9 +101,12 @@ struct HUDBadge: View {
     }
 }
 
-/// Peek row: icon, name and a full-width level bar with the percentage.
+/// Peek row: what's being adjusted on the left (the output device's own
+/// artwork for volume, else the level glyph), its name and the value on one
+/// line, and the level bar underneath spanning both.
 struct HUDPeekView: View {
     @ObservedObject var hud: HUDService
+    @ObservedObject var bluetooth: BluetoothService
     let layout: IslandLayout
     private let hovering = State(initialValue: false)
     private let dragging = State(initialValue: false)
@@ -114,49 +117,39 @@ struct HUDPeekView: View {
         VStack(spacing: 0) {
             Color.clear.frame(height: layout.notch.height)
             HStack(spacing: 12) {
-                HUDIcon(hud: hud, size: 16)
-                    .alignmentGuide(VerticalAlignment.center) { d in
-                        hud.target == nil ? d[VerticalAlignment.center] : d[VerticalAlignment.center] - 10
+                leading
+                    .frame(width: 40, height: 36)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(hud.target?.name ?? hud.kind.label)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .contentTransition(.opacity)
+                            .animation(Motion.small, value: hud.target?.name)
+                        Spacer(minLength: 0)
+                        Text(hud.muted ? "Muted" : "\(percent)%")
+                            .font(.system(size: 13, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.55))
+                            .contentTransition(.numericText(value: Double(percent)))
+                            .animation(Motion.small, value: percent)
                     }
-                VStack(alignment: .leading, spacing: 6) {
-                    if let t = hud.target {
-                        HStack(spacing: 5) {
-                            Image(systemName: t.symbol)
-                                .font(.system(size: 10, weight: .semibold))
-                                .frame(width: 14)
-                            Text(t.name)
-                                .font(.system(size: 11, weight: .medium))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                        .foregroundStyle(.white.opacity(0.6))
-                        .contentTransition(.opacity)
-                        .animation(Motion.small, value: t)
+                    GeometryReader { g in
+                        HUDBar(hud: hud, width: g.size.width, height: active ? 10 : 6)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                                .onChanged { d in drag(to: d.location.x, width: g.size.width) }
+                                .onEnded { d in
+                                    drag(to: d.location.x, width: g.size.width)
+                                    dragging.wrappedValue = false
+                                    hud.endDrag()
+                                })
+                            .animation(.spring(response: 0.3, dampingFraction: 0.8), value: active)
                     }
-                GeometryReader { g in
-                    HUDBar(hud: hud, width: g.size.width, height: active ? 10 : 6)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(Rectangle())
-                        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                            .onChanged { d in drag(to: d.location.x, width: g.size.width) }
-                            .onEnded { d in
-                                drag(to: d.location.x, width: g.size.width)
-                                dragging.wrappedValue = false
-                                hud.endDrag()
-                            })
-                        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: active)
+                    .frame(height: 10)
                 }
-                .frame(height: 10)
-                }
-                Text(hud.muted ? "Muted" : "\(percent)%")
-                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.85))
-                    .contentTransition(.numericText(value: Double(percent)))
-                    .animation(Motion.small, value: percent)
-                    .frame(width: 46, alignment: .trailing)
-                    .alignmentGuide(VerticalAlignment.center) { d in
-                        hud.target == nil ? d[VerticalAlignment.center] : d[VerticalAlignment.center] - 10
-                    }
             }
             .padding(.horizontal, pad)
             .frame(height: layout.peekRow - 14)
@@ -164,6 +157,40 @@ struct HUDPeekView: View {
         }
         .frame(width: layout.peek.width, height: layout.peek.height)
         .onHover { hovering.wrappedValue = $0 }
+    }
+
+    /// Volume on headphones or a speaker shows that device (the product
+    /// photo when Bluetooth knows it), dimmed while muted; anything else
+    /// keeps the glyph that tracks the level.
+    @ViewBuilder
+    private var leading: some View {
+        if hud.kind == .volume, let target = hud.target, let art = art(for: target) {
+            DeviceArtView(art: art, size: 22, weight: .medium)
+                .opacity(hud.muted ? 0.4 : 1)
+                .overlay(alignment: .bottomTrailing) {
+                    if hud.muted {
+                        Image(systemName: "speaker.slash.fill")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(3)
+                            .background(Circle().fill(Color(white: 0.22)))
+                            .offset(x: 6, y: 4)
+                            .transition(.scale(scale: 0.5).combined(with: .opacity))
+                    }
+                }
+                .animation(Motion.small, value: hud.muted)
+                .transition(.opacity)
+                .accessibilityHidden(true)
+        } else {
+            HUDIcon(hud: hud, size: 18)
+        }
+    }
+
+    private func art(for target: HUDTarget) -> DeviceArt? {
+        guard let art = target.art else { return nil }
+        // The connected Bluetooth device carries the exact model photo.
+        if let d = bluetooth.device, d.name == target.name { return d.art }
+        return art
     }
 
     /// Hovered or dragged: the bar thickens into a slider.

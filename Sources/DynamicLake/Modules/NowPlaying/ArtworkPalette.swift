@@ -42,7 +42,7 @@ struct ProcessedArtwork: @unchecked Sendable {
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
             return true
         }
-        guard drawn else { return (.systemPink, .systemPurple) }
+        guard drawn else { return (NSColor(white: 0.62, alpha: 1), NSColor(white: 0.4, alpha: 1)) }
 
         let bins = 18
         var weight = [Double](repeating: 0, count: bins)

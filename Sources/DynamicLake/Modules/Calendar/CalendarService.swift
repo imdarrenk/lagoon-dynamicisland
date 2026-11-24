@@ -15,6 +15,24 @@ struct CalendarEvent: Identifiable, Equatable {
     let isHoliday: Bool
     let isBirthday: Bool
     let location: String?
+    /// Zoom / Meet / Teams / Webex / FaceTime link found in the event.
+    var meetingURL: URL? = nil
+
+    /// Where a meeting link lives in an event: its URL, location or notes.
+    static func meetingLink(in texts: [String?]) -> URL? {
+        let hosts = ["zoom.us", "meet.google.com", "teams.microsoft.com", "teams.live.com",
+                     "webex.com", "facetime.apple.com", "whereby.com", "around.co", "chime.aws"]
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
+        for text in texts.compactMap({ $0 }) where !text.isEmpty {
+            let range = NSRange(text.startIndex..., in: text)
+            for match in detector.matches(in: text, range: range) {
+                guard let url = match.url, let host = url.host?.lowercased(),
+                      hosts.contains(where: { host == $0 || host.hasSuffix("." + $0) }) else { continue }
+                return url
+            }
+        }
+        return nil
+    }
 
     var symbol: String {
         if isBirthday { return "gift.fill" }
@@ -58,8 +76,8 @@ final class CalendarService: ObservableObject {
     private var dismissed: Set<String> = []
     private var started = false
 
-    /// Heads-up shows this long before an event starts…
-    static let leadTime: TimeInterval = 10 * 60
+    /// Heads-up shows this long before an event starts (Settings)…
+    private var leadTime: TimeInterval { TimeInterval(prefs.meetingLeadMinutes * 60) }
     /// …and stays this long after it began.
     static let trailTime: TimeInterval = 5 * 60
 
@@ -296,7 +314,8 @@ final class CalendarService: ObservableObject {
             calendarTitle: cal?.title ?? "",
             isHoliday: title.contains("holiday") || title.contains("feiertag"),
             isBirthday: cal?.type == .birthday,
-            location: e.location)
+            location: e.location,
+            meetingURL: CalendarEvent.meetingLink(in: [e.url?.absoluteString, e.location, e.notes]))
     }
 
     // MARK: Heads-up
@@ -318,7 +337,7 @@ final class CalendarService: ObservableObject {
             setUpcoming(nil)
             return
         }
-        let showAt = next.start.addingTimeInterval(-Self.leadTime)
+        let showAt = next.start.addingTimeInterval(-leadTime)
         let hideAt = next.start.addingTimeInterval(Self.trailTime)
         let fireAt: Date
         if now >= showAt {
@@ -366,7 +385,8 @@ final class CalendarService: ObservableObject {
         let start = Date().addingTimeInterval(4 * 60 + 2)
         let fake = CalendarEvent(id: "demo-\(UUID().uuidString)", title: "Design Review", start: start,
                                  end: start.addingTimeInterval(1800), isAllDay: false, color: .systemOrange,
-                                 calendarTitle: "Work", isHoliday: false, isBirthday: false, location: "Room 4")
+                                 calendarTitle: "Work", isHoliday: false, isBirthday: false, location: "Room 4",
+                                 meetingURL: URL(string: "https://meet.google.com/abc-defg-hij"))
         setUpcoming(fake)
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
             MainActor.assumeIsolated {

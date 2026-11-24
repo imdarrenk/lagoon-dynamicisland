@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 
 /// Status-bar icon and a short menu: expand, clipboard history, Settings,
 /// debug triggers and Quit. Preferences live in the Settings window.
@@ -8,6 +9,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let windowManager: IslandWindowManager
     private let openSettings: () -> Void
     private var controller: IslandController { windowManager.controller }
+    private var visibility: AnyCancellable?
 
     init(windowManager: IslandWindowManager, openSettings: @escaping () -> Void) {
         self.windowManager = windowManager
@@ -21,9 +23,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
+        visibility = Preferences.shared.$showMenuBarIcon.sink { [weak self] on in
+            self?.statusItem.isVisible = on
+        }
+        windowManager.contextMenu = { [weak self] in
+            let menu = NSMenu()
+            self?.fill(menu)
+            return menu
+        }
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
+    func menuNeedsUpdate(_ menu: NSMenu) { fill(menu) }
+
+    private func fill(_ menu: NSMenu) {
         menu.removeAllItems()
 
         menu.addItem(item(controller.state == .expanded ? "Collapse Island" : "Expand Island",
@@ -65,6 +77,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         sub.addItem(item("Simulate Device Connected (cycles)", #selector(simulateAirPods)))
         sub.addItem(item("Simulate Device Disconnected", #selector(simulateAirPodsGone)))
         sub.addItem(item("Simulate Device Low Battery", #selector(simulateAirPodsLow)))
+        sub.addItem(item("Simulate Unlock", #selector(simulateUnlock)))
         root.submenu = sub
         return root
     }
@@ -91,6 +104,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func simulateAirPods() { windowManager.modules.bluetooth.simulate(.connected) }
     @objc private func simulateAirPodsGone() { windowManager.modules.bluetooth.simulate(.disconnected) }
     @objc private func simulateAirPodsLow() { windowManager.modules.bluetooth.simulate(.lowBattery) }
+    @objc private func simulateUnlock() { windowManager.modules.unlock.show() }
     @objc private func openHistory() { windowManager.openClipboardHistory() }
     @objc private func openSettingsWindow() { openSettings() }
     @objc private func quit() { NSApp.terminate(nil) }

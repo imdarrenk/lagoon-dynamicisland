@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import AudioToolbox
 import CoreAudio
 import CoreGraphics
@@ -90,7 +91,10 @@ enum VolumeControl {
         var transport = UInt32(0)
         size = UInt32(MemoryLayout<UInt32>.size)
         _ = AudioObjectGetPropertyData(d, &addr, 0, nil, &size, &transport)
-        return HUDTarget(name: n, symbol: symbol(name: n, transport: transport))
+        let glyph = symbol(name: n, transport: transport)
+        let art: DeviceArt? = transport == kAudioDeviceTransportTypeBuiltIn
+            ? nil : DeviceCatalog.art(name: n.lowercased()) ?? .symbol(glyph)
+        return HUDTarget(name: n, symbol: glyph, art: art)
     }
 
     private static func symbol(name: String, transport: UInt32) -> String {
@@ -117,10 +121,8 @@ enum VolumeControl {
 /// "Play feedback when volume is changed" setting (Sound settings).
 @MainActor
 enum VolumeFeedback {
-    private static let sound: NSSound? = {
-        let path = "/System/Library/LoginPlugins/BezelServices.loginPlugin/Contents/Resources/volume.aiff"
-        return NSSound(contentsOfFile: path, byReference: true)
-    }()
+    private static let player = UISound(contentsOf: URL(fileURLWithPath:
+        "/System/Library/LoginPlugins/BezelServices.loginPlugin/Contents/Resources/volume.aiff"))
 
     /// On unless the user turned it off (macOS's default is on).
     static var enabled: Bool {
@@ -129,11 +131,7 @@ enum VolumeFeedback {
     }
 
     /// Restarts on each press, so holding the key gives a blip per step.
-    static func play() {
-        guard let sound else { return }
-        sound.stop()
-        sound.play()
-    }
+    static func play() { player?.play() }
 }
 
 // MARK: - Display brightness (DisplayServices, PRIVATE)

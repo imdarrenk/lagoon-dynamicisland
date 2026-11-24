@@ -12,6 +12,9 @@ enum HUDKind: Equatable {
 struct HUDTarget: Equatable {
     let name: String
     let symbol: String
+    /// The device's own artwork (AirPods, a speaker, a display), shown in
+    /// place of the level glyph. Nil for the Mac itself.
+    var art: DeviceArt? = nil
 }
 
 /// View model for the volume / brightness / keyboard-backlight HUD. Owns the

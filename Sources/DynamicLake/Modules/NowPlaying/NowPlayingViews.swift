@@ -175,6 +175,67 @@ struct FlyingArtwork: View {
     }
 }
 
+/// One waveform for every state, the artwork's partner on the trailing side:
+/// it rides the same spring from the right wing out to the peek row and the
+/// expanded header (and back). Built once at the tallest height and squashed
+/// vertically per state, so the bars keep their width and never rebuild.
+struct FlyingVisualiser: View {
+    @ObservedObject var service: NowPlayingService
+    @ObservedObject var controller: IslandController
+
+    static let width: CGFloat = 22   // 6 bars × 2pt + 5 gaps × 2pt
+    private static let baseHeight: CGFloat = 18
+
+    private struct Slot: Equatable {
+        var x: CGFloat      // centre, relative to the canvas centre
+        var y: CGFloat      // centre, from the canvas top
+        var height: CGFloat
+        var visible: Bool
+    }
+
+    private var slot: Slot {
+        let l = controller.layout
+        let w = Self.width
+        func compact(_ v: Bool) -> Slot {
+            let h = l.compactHeight, art = h - l.compactArtInset * 2
+            return Slot(x: l.compact.width / 2 - l.compactSideInset - art / 2,
+                        y: h / 2 - l.compactContentLift, height: h * 0.42, visible: v)
+        }
+        guard service.hasTrack else { return compact(false) }
+        switch controller.state {
+        case .idle, .drop:
+            return compact(false)
+        case .compact:
+            var c = compact(controller.primary?.id == .nowPlaying)
+            let k = controller.switcherContentScale
+            c.x *= k; c.y *= k; c.height *= k
+            return c
+        case .peek:
+            let p = l.peekArtInset
+            return Slot(x: l.peek.width / 2 - p - w / 2, y: l.peek.height - p - 16, height: 14,
+                        visible: controller.peekActivity == .nowPlaying)
+        case .expanded:
+            let p = l.expandedInset + l.nowPlayingSideInset
+            return Slot(x: controller.expandedWidth / 2 - p - 13,
+                        y: l.expandedContentTop + l.expandedArtSize / 2, height: Self.baseHeight,
+                        visible: controller.selectedTab == .nowPlaying)
+        }
+    }
+
+    var body: some View {
+        let s = slot
+        AudioVisualiser(isPlaying: service.isPlaying, color: service.accent,
+                        color2: service.accent2, height: Self.baseHeight)
+            .scaleEffect(x: s.visible ? 1 : 0.6, y: (s.visible ? 1 : 0.6) * s.height / Self.baseHeight)
+            .opacity(s.visible ? 1 : 0)
+            .blur(radius: s.visible ? 0 : 3)
+            .offset(x: s.x, y: s.y - Self.baseHeight / 2)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .animation(Motion.expand, value: s)
+            .allowsHitTesting(false)
+    }
+}
+
 // MARK: - Compact
 
 /// Compact wings: art in the left wing, visualiser in the right.
@@ -197,11 +258,9 @@ struct NowPlayingCompactView: View {
 
             Color.clear.frame(width: layout.notch.width, height: h)
 
-            // Mirrors the art: centred in the same square on the right.
-            AudioVisualiser(isPlaying: service.isPlaying, color: service.accent,
-                            color2: service.accent2, height: h * 0.42)
-                .frame(width: art, height: h)
-                .offset(y: -layout.compactContentLift)
+            // Mirrors the art: `FlyingVisualiser` is centred in the same
+            // square on the right.
+            Color.clear.frame(width: art, height: h)
                 .padding(.trailing, layout.compactSideInset)
                 .frame(width: layout.wingWidth, height: h, alignment: .trailing)
         }
@@ -232,8 +291,7 @@ struct NowPlayingPeekView: View {
                                 font: .system(size: 11.5, weight: .regular), lineHeight: 14,
                                 color: .white.opacity(0.55))
                 }
-                AudioVisualiser(isPlaying: service.isPlaying, color: service.accent,
-                                color2: service.accent2, height: 14)
+                Color.clear.frame(width: FlyingVisualiser.width, height: 14)  // FlyingVisualiser
             }
             .frame(height: art)
             .padding(.horizontal, p)
@@ -267,9 +325,7 @@ struct NowPlayingExpandedView: View {
                     MarqueeText(text: subtitle, font: .system(size: 15), lineHeight: 19,
                                 color: .white.opacity(0.5))
                 }
-                AudioVisualiser(isPlaying: service.isPlaying, color: service.accent,
-                                color2: service.accent2, height: 18)
-                    .frame(width: 26)
+                Color.clear.frame(width: 26, height: 18)  // FlyingVisualiser
             }
             .frame(height: art)
             Spacer(minLength: 10)

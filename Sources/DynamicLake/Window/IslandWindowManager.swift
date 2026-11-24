@@ -16,6 +16,11 @@ final class IslandWindowManager {
     private var refreshTask: Task<Void, Never>?
     private var hotKey: HotKey?
     private var stateSink: Any?
+    /// Lifts the island over the lock screen while the Mac is locked.
+    private lazy var lockSpace = LockScreenSpace()
+    /// Right-click on the island shows this (the menu bar icon's menu), so
+    /// Settings stays reachable with the icon hidden.
+    var contextMenu: (() -> NSMenu)?
 
     // Global drag detection.
     private let dragPasteboard = NSPasteboard(name: .drag)
@@ -48,6 +53,15 @@ final class IslandWindowManager {
         installObservers()
         modules.start()
         modules.drop.hostView = panel?.contentView
+        modules.unlock.onLockChange = { [weak self] locked in
+            guard let self, let panel = self.panel else { return }
+            if locked {
+                self.reposition()
+                self.lockSpace?.hold(panel)
+            } else {
+                self.lockSpace?.release(panel)
+            }
+        }
         modules.shelfUI.wantsKeyboard = { [weak self] in self?.focusSearch() }
         modules.calendar.takeKeyboard = { [weak self] in self?.takeKeyboard() }
         modules.calendar.releaseKeyboard = { [weak self] in self?.relinquishKey() }
@@ -149,6 +163,16 @@ final class IslandWindowManager {
         if let m = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown, handler: { [weak self] event in
             MainActor.assumeIsolated { self?.noteMouseDown() }
             return event
+        }) { eventMonitors.append(m) }
+
+        if let m = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown, handler: { [weak self] event in
+            let handled = MainActor.assumeIsolated { () -> Bool in
+                guard let self, let panel = self.panel, event.window === panel, self.isPointerOnIsland(),
+                      let menu = self.contextMenu?(), let view = panel.contentView else { return false }
+                NSMenu.popUpContextMenu(menu, with: event, for: view)
+                return true
+            }
+            return handled ? nil : event
         }) { eventMonitors.append(m) }
 
         // Two-finger horizontal swipe on the expanded island switches tabs.

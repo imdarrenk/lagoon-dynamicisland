@@ -34,6 +34,7 @@ struct IslandRootView: View {
                     content(layout: layout)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     FlyingArtwork(service: modules.nowPlaying, controller: controller)
+                    FlyingVisualiser(service: modules.nowPlaying, controller: controller)
                 }
                 .mask(shape.fill(Color.black))
             }
@@ -120,7 +121,10 @@ struct IslandRootView: View {
                 .frame(width: controller.expandedWidth
                            + (controller.selectedTab == .mirror ? controller.shape.topRadius * 2 : 0),
                        height: controller.expandedHeight)
-                .transition(.islandContent)
+                .transition(controller.selectedTab == .mirror
+                            ? .mirrorClose(scale: layout.notch.width
+                                           / max(1, controller.expandedWidth + controller.shape.topRadius * 2))
+                            : .islandContent)
         }
     }
 

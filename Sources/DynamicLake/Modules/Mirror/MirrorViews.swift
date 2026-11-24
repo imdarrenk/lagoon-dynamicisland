@@ -1,9 +1,10 @@
 import AVFoundation
 import SwiftUI
 
-/// Mirror tab: the front camera, flipped like a mirror, filling the whole
-/// island up behind the notch. A soft black falloff around the camera
-/// housing melts the hardware notch into the picture.
+/// Mirror tab: the front camera, flipped like a mirror, filling the island
+/// up behind the notch, seen through a glass edge that bends and splits the
+/// picture at its rim. A soft black falloff around the camera housing melts
+/// the hardware notch into the picture.
 struct MirrorTabView: View {
     @ObservedObject var service: MirrorService
     @ObservedObject var controller: IslandController
@@ -41,24 +42,71 @@ struct MirrorTabView: View {
     }
 
     private var preview: some View {
-        ZStack(alignment: .top) {
+        let top = controller.layout.expandedMirror.topRadius
+        let radius = controller.layout.expandedMirror.bottomRadius
+        // Fills the island edge to edge: flush at the top (it runs up behind
+        // the notch), rounded with the island at the bottom.
+        let picture = UnevenRoundedRectangle(bottomLeadingRadius: radius,
+                                             bottomTrailingRadius: radius, style: .continuous)
+        return ZStack(alignment: .top) {
             Color(white: 0.06)
             Image(systemName: "web.camera")
                 .font(.system(size: 24))
                 .foregroundStyle(.white.opacity(0.22))
                 .frame(maxHeight: .infinity)
             // Out of the tree before the island closes: an AppKit view
-            // inside the closing blur renders as a grey slab.
+            // inside the closing blur renders as a grey slab. The frozen
+            // last frame stands in, so the picture shrinks into the notch.
+            if !controller.surfaceGlass, let still = service.still {
+                Image(decorative: still, scale: 1)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+            }
             if controller.surfaceGlass {
-                CameraPreview(session: service.session)
+                LensCameraView(frames: service.frames, topRadius: top, bottomRadius: radius)
                     .opacity(service.running ? 1 : 0)
                     .animation(.easeOut(duration: 0.3), value: service.running)
             }
             NotchFade(notch: layout.notch)
+            RestartButton { service.restart() }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                // Tucked in near-concentric with the rounded corner, clear
+                // of the glass edge.
+                .padding(.bottom, max(10, (radius - 13) * 0.8))
+                .padding(.trailing, max(12, radius - 8))
         }
+        .clipShape(picture)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement()
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("Camera mirror")
+    }
+}
+
+/// Small glass button in the corner of the mirror that restarts the camera
+/// when the picture doesn't come up.
+private struct RestartButton: View {
+    let action: () -> Void
+    private let spins = State(initialValue: 0)
+
+    var body: some View {
+        Button {
+            spins.wrappedValue += 1
+            Haptics.tap()
+            action()
+        } label: {
+            Image(systemName: "arrow.clockwise")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white)
+                .symbolEffect(.rotate, value: spins.wrappedValue)
+                .frame(width: 26, height: 26)
+                .background { GlassCapsule(tint: .white.opacity(0.08), rim: 0.3) }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help("Restart Camera")
+        .accessibilityLabel("Restart camera")
     }
 }
 
@@ -91,39 +139,5 @@ private struct NotchFade: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .allowsHitTesting(false)
-    }
-}
-
-/// Hosts an `AVCaptureVideoPreviewLayer`, mirrored horizontally.
-private struct CameraPreview: NSViewRepresentable {
-    let session: AVCaptureSession
-
-    func makeNSView(context: Context) -> PreviewView {
-        let v = PreviewView()
-        v.previewLayer.session = session
-        return v
-    }
-
-    func updateNSView(_ nsView: PreviewView, context: Context) {}
-
-    final class PreviewView: NSView {
-        let previewLayer = AVCaptureVideoPreviewLayer()
-
-        override init(frame: NSRect) {
-            super.init(frame: frame)
-            wantsLayer = true
-            previewLayer.videoGravity = .resizeAspectFill
-            layer = previewLayer
-        }
-
-        required init?(coder: NSCoder) { fatalError() }
-
-        override func layout() {
-            super.layout()
-            if let c = previewLayer.connection, c.isVideoMirroringSupported {
-                c.automaticallyAdjustsVideoMirroring = false
-                c.isVideoMirrored = true
-            }
-        }
     }
 }

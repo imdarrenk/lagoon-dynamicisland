@@ -11,9 +11,15 @@ final class NowPlayingService: ObservableObject {
     @Published private(set) var artwork: NSImage?
     /// Identifies the artwork currently shown; views key their transitions on it.
     @Published private(set) var artworkID: String?
-    @Published private(set) var accent: Color = Color(nsColor: .systemPink)
+    /// No artwork: the waveform and controls take the placeholder tile's
+    /// greys (lifted a little so they still read on black) instead of a colour
+    /// that would belong to no cover.
+    static let placeholderAccent = Color(white: 0.62)
+    static let placeholderAccent2 = Color(white: 0.4)
+
+    @Published private(set) var accent: Color = NowPlayingService.placeholderAccent
     /// Second album colour, for the visualiser gradient.
-    @Published private(set) var accent2: Color = Color(nsColor: .systemPurple)
+    @Published private(set) var accent2: Color = NowPlayingService.placeholderAccent2
     @Published private(set) var backendName = ""
 
     private weak var controller: IslandController?
@@ -130,6 +136,9 @@ final class NowPlayingService: ObservableObject {
                 self.snapshot = nil
                 self.artwork = nil
                 self.artworkID = nil
+                // A later track with no art must not inherit this cover's colour.
+                self.accent = Self.placeholderAccent
+                self.accent2 = Self.placeholderAccent2
                 self.controller?.remove(.nowPlaying)
             }
             return
@@ -165,8 +174,8 @@ final class NowPlayingService: ObservableObject {
                 withAnimation(Motion.expand) {
                     self.artwork = nil
                     self.artworkID = nil
-                    self.accent = Color(nsColor: .systemPink)
-                    self.accent2 = Color(nsColor: .systemPurple)
+                    self.accent = Self.placeholderAccent
+                    self.accent2 = Self.placeholderAccent2
                 }
             }
         }

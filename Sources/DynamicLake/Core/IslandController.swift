@@ -43,6 +43,9 @@ enum IslandTab: String, CaseIterable, Identifiable {
 /// Fixed sizes for each state, derived from the notch.
 struct IslandLayout: Equatable {
     let notch: CGSize
+    /// Mirror size chosen in Settings (1 = standard).
+    var mirrorScale: CGFloat = 1
+    static let mirrorScales: ClosedRange<CGFloat> = 0.7...1.3
 
     /// Corner radius for something nested `inset` points inside a corner of
     /// radius `outer`, so both curves share one centre (concentric corners).
@@ -136,11 +139,13 @@ struct IslandLayout: Equatable {
 
     /// Expanded on the Mirror tab: a broad window of camera, taller than
     /// the other tabs, with the notch sitting in its top edge.
-    var expandedMirror: IslandMetrics {
+    var expandedMirror: IslandMetrics { mirror(scale: mirrorScale) }
+
+    private func mirror(scale: CGFloat) -> IslandMetrics {
         let base = max(expanded.height + 70, notch.width + 96)
-        let height = (base * 1.3).rounded()
+        let height = (base * 1.3 * scale).rounded()
         return IslandMetrics(width: (height * 1.25).rounded(), height: height,
-                             topRadius: 12, bottomRadius: 40)
+                             topRadius: 12, bottomRadius: (40 * min(1, scale)).rounded())
     }
 
     /// Expanded Now Playing: cover size and its top edge (just under the notch band).
@@ -193,9 +198,12 @@ struct IslandLayout: Equatable {
     /// overshoot and its shadow (and the split bubble beside compact).
     var canvasSize: CGSize {
         let e = expanded
-        let tallest = max(e.height, expandedMirror.height)
+        // Sized for the largest mirror, so changing its size never has to
+        // resize the window.
+        let largestMirror = mirror(scale: Self.mirrorScales.upperBound)
+        let tallest = max(e.height, largestMirror.height)
         let bubbleReach = max(compact.outerWidth, compactWide.outerWidth) + (bubbleSize + 12) * 2
-        return CGSize(width: (max(e.outerWidth, bubbleReach) + 80).rounded(),
+        return CGSize(width: (max(e.outerWidth, largestMirror.outerWidth, bubbleReach) + 80).rounded(),
                       height: (tallest + tabBarGap + tabBarSize.height + 40).rounded())
     }
 }
@@ -256,6 +264,9 @@ final class IslandController: ObservableObject {
     /// morphs the width (the body swaps to its blur stand-in meanwhile), so
     /// the black never floods back in between tabs.
     @Published private(set) var surfaceGlass = false
+    /// Called just before the surface glass drops for a close, while live
+    /// AppKit content (the mirror) is still on screen to snapshot.
+    var willDropSurfaceGlass: (() -> Void)?
     /// The island body's own glass. It's frame-sized, so it can follow the
     /// open spring: on from the moment the island starts opening (no black
     /// hold), off the moment it starts closing.
@@ -332,8 +343,23 @@ final class IslandController: ObservableObject {
 
     init(geometry: NotchGeometry) {
         self.geometry = geometry
-        layout = IslandLayout(notch: geometry.notchSize)
+        layout = IslandLayout(notch: geometry.notchSize, mirrorScale: Self.mirrorScale)
         shape = layout.idle
+    }
+
+    private static var mirrorScale: CGFloat {
+        let s = CGFloat(Preferences.shared.mirrorSize)
+        return min(IslandLayout.mirrorScales.upperBound, max(IslandLayout.mirrorScales.lowerBound, s))
+    }
+
+    /// Mirror Size changed in Settings: an open mirror springs to it.
+    func applyMirrorSize() {
+        let s = Self.mirrorScale
+        guard s != layout.mirrorScale else { return }
+        layout.mirrorScale = s
+        guard state == .expanded, selectedTab == .mirror else { return }
+        cancelMorph()
+        withAnimation(Motion.expand) { shape = targetMetrics }
     }
 
     /// Where the island is heading (used for hit testing, so the click area
@@ -362,7 +388,7 @@ final class IslandController: ObservableObject {
     /// volume / brightness HUDs and ambient info excepted.
     private func canPeek(_ a: Activity?) -> Bool {
         guard let a else { return false }
-        return a.priority > .ambient && a.id != .hud
+        return a.priority > .ambient && a.id != .hud && a.id != .unlock
     }
 
     func setDismissAction(_ id: ActivityID, _ action: @escaping () -> Void) {
@@ -403,7 +429,7 @@ final class IslandController: ObservableObject {
     func updateGeometry(_ g: NotchGeometry) {
         guard g != geometry else { return }
         geometry = g
-        layout = IslandLayout(notch: g.notchSize)
+        layout = IslandLayout(notch: g.notchSize, mirrorScale: Self.mirrorScale)
         cancelMorph()
         var t = Transaction()
         t.disablesAnimations = true
@@ -555,8 +581,20 @@ final class IslandController: ObservableObject {
 
     // MARK: Intents
 
+    /// Lock screen up: the island shows the padlock and nothing opens,
+    /// so no music, calendar or Shelf content shows to whoever is there.
+    private(set) var screenLocked = false
+
+    func setScreenLocked(_ on: Bool) {
+        screenLocked = on
+        guard on else { return }
+        pointerMoved(inside: false)
+        withAnimation(Motion.small) { isHovering = false }
+        collapse()
+    }
+
     func expand() {
-        guard state != .expanded else { return }
+        guard state != .expanded, !screenLocked else { return }
         peekTask?.cancel()
         // The camera never turns on by itself: opening the island again
         // goes back to Now Playing rather than straight into the mirror.
@@ -754,7 +792,7 @@ final class IslandController: ObservableObject {
               !peekBlockedUntilLeave, canPeek(primary) else { return }
         if let id = hoverPeekID(primary) {
             hoverPeekTask?.cancel()
-            hoverPeekTask = after(0.6) { [weak self] in
+            hoverPeekTask = after(prefs.peekDelay) { [weak self] in
                 guard let self else { return }
                 self.hoverPeekTask = nil
                 guard self.pointerInside, self.state == .compact, !self.dismissing,
@@ -771,7 +809,7 @@ final class IslandController: ObservableObject {
     private func armSwitcherExpand() {
         switcherOpenTask?.cancel()
         guard prefs.expandOnHover else { switcherOpenTask = nil; return }
-        switcherOpenTask = after(1.0) { [weak self] in
+        switcherOpenTask = after(prefs.openDelay) { [weak self] in
             guard let self else { return }
             self.switcherOpenTask = nil
             guard self.pointerInside, self.switcherOpen, self.state == .compact else { return }
@@ -802,12 +840,13 @@ final class IslandController: ObservableObject {
         case .nowPlaying: .nowPlaying
         case .calendar: .calendar
         case .shelf: .shelf
-        case .demoAlert, .hud, .battery, .batteryWing, .device, .download: nil
+        case .demoAlert, .hud, .battery, .batteryWing, .device, .download, .unlock: nil
         }
     }
 
     /// Called by the window manager on every relevant pointer move.
     func pointerMoved(inside: Bool) {
+        let inside = inside && !screenLocked
         guard inside != pointerInside else { return }
         pointerInside = inside
 
@@ -835,7 +874,7 @@ final class IslandController: ObservableObject {
                 } else if self.prefs.expandOnHover, self.state == .idle {
                     // Nothing going on: rest a second before opening.
                     self.idleExpandTask?.cancel()
-                    self.idleExpandTask = self.after(1.0) { [weak self] in
+                    self.idleExpandTask = self.after(self.prefs.openDelay) { [weak self] in
                         guard let self else { return }
                         self.idleExpandTask = nil
                         guard self.pointerInside, self.state == .idle, !self.dismissing else { return }
@@ -928,6 +967,7 @@ final class IslandController: ObservableObject {
         // renders as a flat grey slab. Swap the glass for its stand-ins
         // first, and start the close on the next frame.
         if state == .expanded, glassReady || surfaceGlass || tabGlass {
+            if surfaceGlass { willDropSurfaceGlass?() }
             glassTask?.cancel()
             glassReady = false
             surfaceGlass = false

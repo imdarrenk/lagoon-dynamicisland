@@ -124,9 +124,15 @@ private struct GeneralPane: View {
             }
 
             Section {
-                Toggle("Expand on Hover", isOn: $prefs.expandOnHover)
                 LabeledSlider(title: "Hover Delay", value: $prefs.hoverDelay, range: 0...0.5,
                               format: { String(format: "%.2f s", $0) })
+                LabeledSlider(title: "Peek Delay", value: $prefs.peekDelay, range: 0.1...2,
+                              format: { String(format: "%.1f s", $0) })
+                Toggle("Expand on Hover", isOn: $prefs.expandOnHover)
+                if prefs.expandOnHover {
+                    LabeledSlider(title: "Open Delay", value: $prefs.openDelay, range: 0.3...2.5,
+                                  format: { String(format: "%.1f s", $0) })
+                }
                 LabeledSlider(title: "Collapse Delay", value: $prefs.collapseDelay, range: 0.1...1.5,
                               format: { String(format: "%.2f s", $0) })
                 Picker("Animation Speed", selection: $prefs.animationSpeed) {
@@ -137,12 +143,24 @@ private struct GeneralPane: View {
             } header: {
                 Text("Behaviour")
             } footer: {
-                Text("Click the notch to expand it. With Expand on Hover, resting the pointer there opens it.")
+                Text("Hover Delay is how long the pointer rests on the notch before the island reacts. Peek Delay is how long it rests on an activity before showing its details. With Expand on Hover, the island opens after the Open Delay; otherwise click the notch.")
             }
 
             Section("Feel") {
                 Toggle("Haptic Feedback", isOn: $prefs.hapticsEnabled)
                 Toggle("Island Shadow", isOn: $prefs.backdropBlur)
+                Toggle("Lock Screen Padlock", isOn: $prefs.unlockAnimation)
+                LabeledSlider(title: "Mirror Size", value: $prefs.mirrorSize, range: 0.7...1.3,
+                              format: { "\(Int(($0 * 100).rounded()))%" })
+                Toggle("Lock & Unlock Sounds", isOn: $prefs.lockSound)
+            }
+
+            Section {
+                Toggle("Show in Menu Bar", isOn: $prefs.showMenuBarIcon)
+            } footer: {
+                Text(prefs.showMenuBarIcon
+                     ? "Settings, Clipboard History and Quit are in the menu bar icon."
+                     : "Open Dynamic Lake again from Spotlight or the Applications folder to get back to Settings. Right-click the island for the same menu.")
             }
 
             Section {
@@ -336,8 +354,17 @@ private struct ControlsPane: View {
 
             Section {
                 Toggle("AirPods & Bluetooth Devices", isOn: $prefs.bluetoothEnabled)
+                Toggle("Low Battery Warnings", isOn: $prefs.deviceLowBattery)
+                    .disabled(!prefs.bluetoothEnabled)
+                if prefs.bluetoothEnabled && prefs.deviceLowBattery {
+                    Picker("Warn At", selection: $prefs.deviceLowBatteryLevel) {
+                        ForEach([10, 15, 20, 25, 30], id: \.self) { Text("\($0)%").tag($0) }
+                    }
+                }
+            } header: {
+                Text("Devices")
             } footer: {
-                Text("Shows when headphones and other devices connect, with their battery level.")
+                Text("Shows when headphones and other devices connect, with their battery level. Low battery warns at the chosen level and again at half of it.")
             }
         }
         .formStyle(.grouped)
@@ -354,6 +381,11 @@ private struct CalendarPane: View {
                 Toggle("Calendar Tab", isOn: $prefs.calendarEnabled)
                 Toggle("Heads-Up Before Meetings", isOn: $prefs.calendarHeadsUp)
                     .disabled(!prefs.calendarEnabled)
+                if prefs.calendarEnabled && prefs.calendarHeadsUp {
+                    Picker("Show Heads-Up", selection: $prefs.meetingLeadMinutes) {
+                        ForEach([1, 2, 5, 10, 15, 30], id: \.self) { Text("\($0) min before").tag($0) }
+                    }
+                }
                 if prefs.calendarEnabled {
                     LabeledContent("Calendar Access") {
                         switch calendar.access {
@@ -473,14 +505,20 @@ extension MiniIsland where Content == EmptyView {
 
 // MARK: - Window
 
-/// Hosts the Settings view in a normal titled window (the app is an agent,
-/// so it's brought forward explicitly).
+/// Hosts the Settings view in a real app window: while it's open the app
+/// shows in the Dock and app switcher (with its icon), and goes back to
+/// living only in the notch when it closes.
 @MainActor
-final class SettingsWindowController {
+final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let makeView: () -> SettingsView
 
     init(makeView: @escaping () -> SettingsView) { self.makeView = makeView }
+
+    func windowWillClose(_ notification: Notification) {
+        // On the next turn, so the window is gone before the Dock icon.
+        DispatchQueue.main.async { NSApp.setActivationPolicy(.accessory) }
+    }
 
     func show() {
         if window == nil {
@@ -492,9 +530,12 @@ final class SettingsWindowController {
             w.isReleasedWhenClosed = false
             w.center()
             w.setFrameAutosaveName("DynamicLakeSettings")
+            w.title = "Dynamic Lake"
+            w.delegate = self
             window = w
         }
         LaunchAtLogin.shared.refresh()
+        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }

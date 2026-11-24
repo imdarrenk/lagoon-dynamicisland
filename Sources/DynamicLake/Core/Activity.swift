@@ -19,6 +19,8 @@ enum ActivityID: String, Hashable, CaseIterable {
     case download
     /// Files and snippets held on the Shelf: a folder in the wings.
     case shelf
+    /// Lock-to-unlock flourish on wake / unlock.
+    case unlock
     // Debug activity (menu bar → Debug), used to exercise takeover.
     case demoAlert
 }
@@ -36,6 +38,7 @@ enum ActivityPriority: Int, Comparable {
     /// Below the HUD, so pressing volume during an AirPods alert still answers.
     case device = 50
     case hud = 60
+    case unlock = 70
     case batteryAlert = 80
     case charging = 90
 

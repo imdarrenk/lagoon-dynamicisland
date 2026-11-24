@@ -44,6 +44,22 @@ private struct SpreadModifier: ViewModifier {
     }
 }
 
+/// Uniform shrink toward the top centre (the face keeps its proportions),
+/// with the fade held back until the picture is nearly notch-sized.
+private struct ShrinkIntoNotch: ViewModifier {
+    var visible: Bool
+    var scale: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(visible ? 1 : scale, anchor: .top)
+            .opacity(visible ? 1 : 0)
+            .animation(Motion.reduceMotion ? Motion.crossFade
+                       : .easeIn(duration: 0.14).delay(Motion.collapseLead + 0.2),
+                       value: visible)
+    }
+}
+
 extension AnyTransition {
     /// Island content: in = spreads sideways out of the notch, blur 6→0
     /// (after the shape starts to widen); out = pulls back in toward the
@@ -58,6 +74,21 @@ extension AnyTransition {
                 active: SpreadModifier(visible: false, blur: 8),
                 identity: SpreadModifier(visible: true, blur: 8)
             ).animation(Motion.contentOut)
+        )
+    }
+
+    /// The mirror leaving: the picture stays sharp and shrinks up into the
+    /// notch on the island's own collapse spring (the shape's mask closes
+    /// around it), fading only at the very end, so the black body never
+    /// shows on its own.
+    static func mirrorClose(scale: CGFloat) -> AnyTransition {
+        .asymmetric(
+            insertion: .islandContent,
+            removal: .modifier(
+                active: ShrinkIntoNotch(visible: false, scale: scale),
+                identity: ShrinkIntoNotch(visible: true, scale: scale)
+            ).animation(Motion.reduceMotion ? Motion.crossFade
+                        : Motion.collapse.delay(Motion.collapseLead))
         )
     }
 

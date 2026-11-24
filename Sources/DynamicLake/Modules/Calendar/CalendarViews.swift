@@ -670,6 +670,23 @@ struct CalendarPeekView: View {
                     StartCountdown(start: e.start, size: 16)
                         .foregroundStyle(e.textTint)
                         .fixedSize()
+                    if let url = e.meetingURL {
+                        Button {
+                            Haptics.tap()
+                            NSWorkspace.shared.open(url)
+                            service.dismissHeadsUp()
+                        } label: {
+                            Label("Join", systemImage: "video.fill")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .frame(height: 24)
+                                .background(Capsule().fill(Color.green.opacity(0.85)))
+                        }
+                        .buttonStyle(IslandButtonStyle())
+                        .help("Join \(url.host ?? "meeting")")
+                        .accessibilityLabel("Join meeting")
+                    }
                     Button { service.dismissHeadsUp() } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .bold))
@@ -692,7 +709,9 @@ struct CalendarPeekView: View {
 
     private func detail(_ e: CalendarEvent) -> String {
         let range = "\(e.start.formatted(date: .omitted, time: .shortened)) – \(e.end.formatted(date: .omitted, time: .shortened))"
-        return [range, e.location].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
+        // A bare meeting link as the location is what Join is for.
+        let place = e.meetingURL != nil && e.location?.contains("://") == true ? nil : e.location
+        return [range, place].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
     }
 }
 

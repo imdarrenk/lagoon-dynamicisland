@@ -26,6 +26,8 @@ struct ActivityCompactView: View {
             DownloadCompactView(service: modules.downloads, layout: layout)
         case .shelf:
             ShelfCompactView(store: modules.shelf, drop: modules.drop, controller: controller, layout: layout)
+        case .unlock:
+            UnlockCompactView(service: modules.unlock, layout: layout)
         case .demoAlert:
             WingsView(layout: layout) {
                 Image(systemName: "bolt.fill")
@@ -90,8 +92,8 @@ struct ActivityPeekView: View {
         case .download:
             DownloadPeekView(service: modules.downloads, layout: layout)
         case .hud:
-            HUDPeekView(hud: modules.hud, layout: layout)
-        case .demoAlert, .batteryWing, .shelf:
+            HUDPeekView(hud: modules.hud, bluetooth: modules.bluetooth, layout: layout)
+        case .demoAlert, .batteryWing, .shelf, .unlock:
             Color.clear
         }
     }
@@ -109,7 +111,7 @@ struct ActivityBubbleContent: View {
             NowPlayingBubbleView(service: modules.nowPlaying, size: size)
         case .device:
             DeviceBubbleView(bluetooth: modules.bluetooth, size: size)
-        case .hud, .battery, .batteryWing:
+        case .hud, .battery, .batteryWing, .unlock:
             // Transient / ambient: never a secondary, but stay exhaustive.
             Image(systemName: "bolt.fill")
                 .font(.system(size: size * 0.42, weight: .semibold))

@@ -16,8 +16,10 @@ final class ModuleHub {
     let calendar: CalendarService
     let downloads: DownloadsService
     let mirror = MirrorService()
+    let unlock: UnlockService
 
     private let prefs = Preferences.shared
+    private weak var controller: IslandController?
     private var cancellables: Set<AnyCancellable> = []
 
     init(controller: IslandController) {
@@ -30,6 +32,14 @@ final class ModuleHub {
         bluetooth = BluetoothService(controller: controller)
         calendar = CalendarService(controller: controller)
         downloads = DownloadsService(controller: controller)
+        unlock = UnlockService(controller: controller)
+        self.controller = controller
+        // Closing on the mirror: freeze its last frame so the picture
+        // shrinks into the notch instead of a blank panel.
+        controller.willDropSurfaceGlass = { [weak controller, mirror] in
+            guard controller?.selectedTab == .mirror else { return }
+            mirror.freeze()
+        }
 
         // Anything held on the Shelf shows as a folder in the wings.
         shelf.$items
@@ -49,12 +59,19 @@ final class ModuleHub {
     func start() {
         nowPlaying.start()
         battery.start()
+        unlock.start()
         toggle(prefs.$hudEnabled) { $0 ? $1.hud.start() : $1.hud.stop() }
         toggle(prefs.$bluetoothEnabled) { $0 ? $1.bluetooth.start() : $1.bluetooth.stop() }
         toggle(prefs.$calendarEnabled) { $0 ? $1.calendar.start() : $1.calendar.stop() }
         toggle(prefs.$downloadsEnabled) { $0 ? $1.downloads.start() : $1.downloads.stop() }
         // Heads-up flips re-arm the calendar (it reads the pref itself).
         prefs.$calendarHeadsUp.dropFirst().removeDuplicates().sink { [weak self] _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.calendar.refresh() } }
+        }.store(in: &cancellables)
+        prefs.$mirrorSize.dropFirst().removeDuplicates().sink { [weak self] _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.controller?.applyMirrorSize() } }
+        }.store(in: &cancellables)
+        prefs.$meetingLeadMinutes.dropFirst().removeDuplicates().sink { [weak self] _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.calendar.refresh() } }
         }.store(in: &cancellables)
         prefs.$clipboardHistoryEnabled
@@ -89,6 +106,7 @@ final class ModuleHub {
         bluetooth.stop()
         calendar.stop()
         downloads.stop()
+        unlock.stop()
         clipboard.stop()
         shelf.flush()
         cancellables.removeAll()
