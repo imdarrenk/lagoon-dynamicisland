@@ -15,6 +15,7 @@ final class ModuleHub {
     let bluetooth: BluetoothService
     let calendar: CalendarService
     let downloads: DownloadsService
+    let agents: AgentService
     let mirror = MirrorService()
     let unlock: UnlockService
 
@@ -32,6 +33,7 @@ final class ModuleHub {
         bluetooth = BluetoothService(controller: controller)
         calendar = CalendarService(controller: controller)
         downloads = DownloadsService(controller: controller)
+        agents = AgentService(controller: controller)
         unlock = UnlockService(controller: controller)
         self.controller = controller
         // Closing on the mirror: freeze its last frame so the picture
@@ -64,6 +66,7 @@ final class ModuleHub {
         toggle(prefs.$bluetoothEnabled) { $0 ? $1.bluetooth.start() : $1.bluetooth.stop() }
         toggle(prefs.$calendarEnabled) { $0 ? $1.calendar.start() : $1.calendar.stop() }
         toggle(prefs.$downloadsEnabled) { $0 ? $1.downloads.start() : $1.downloads.stop() }
+        toggle(prefs.$agentsEnabled) { $0 ? $1.agents.start() : $1.agents.stop() }
         // Heads-up flips re-arm the calendar (it reads the pref itself).
         prefs.$calendarHeadsUp.dropFirst().removeDuplicates().sink { [weak self] _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.calendar.refresh() } }
@@ -106,6 +109,7 @@ final class ModuleHub {
         bluetooth.stop()
         calendar.stop()
         downloads.stop()
+        agents.stop()
         unlock.stop()
         clipboard.stop()
         shelf.flush()

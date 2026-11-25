@@ -69,6 +69,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         sub.addItem(item("Simulate Charging Alert (takeover)", #selector(simulateAlert)))
         sub.addItem(item("Simulate Meeting Soon", #selector(simulateMeeting)))
         sub.addItem(item("Simulate Download", #selector(simulateDownload)))
+        sub.addItem(item("Simulate Coding Agent", #selector(simulateAgent)))
         sub.addItem(item("Show Now Playing Peek", #selector(showPeek)))
         sub.addItem(.separator())
         sub.addItem(item("Simulate Plugged In", #selector(simulatePlugged)))
@@ -94,6 +95,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
     @objc private func simulateMeeting() { windowManager.modules.calendar.simulateHeadsUp() }
     @objc private func simulateDownload() { windowManager.modules.downloads.simulate() }
+    @objc private func simulateAgent() { windowManager.modules.agents.simulate() }
     @objc private func showPeek() {
         if controller.isActive(.nowPlaying) { controller.peek(.nowPlaying) }
     }

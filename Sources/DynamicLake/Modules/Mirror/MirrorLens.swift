@@ -7,6 +7,9 @@ import SwiftUI
 /// The camera picture drawn through a slab of glass: the middle is untouched,
 /// and a band around the edge bends the picture inward, splits it into a
 /// rainbow fringe, and catches light along a thin rim.
+///
+/// On opening, the whole picture starts as one thick, frosted lens (bulged,
+/// split, a sheen sweeping across) and settles into that thin rim.
 struct LensCameraView: NSViewRepresentable {
     let frames: FrameStore
     /// Picture corner radii, in points.
@@ -37,7 +40,7 @@ struct LensCameraView: NSViewRepresentable {
     }
 }
 
-/// Matches `Lens` in the shader (40 bytes).
+/// Matches `Lens` in the shader (48 bytes).
 private struct LensUniforms {
     var size: SIMD2<Float>
     var tex: SIMD2<Float>
@@ -49,6 +52,8 @@ private struct LensUniforms {
     var scale: Float
     /// Each side of the view that hangs outside the island body (the top flares).
     var inset: Float
+    /// 1 = the whole picture is glass (opening), 0 = just the rim.
+    var glass: Float
 }
 
 private final class Keep: @unchecked Sendable {
@@ -92,6 +97,19 @@ final class LensRenderer: NSObject, @preconcurrency MTKViewDelegate {
     private var lastSeq: UInt64 = 0
     private var lastSize: CGSize = .zero
     var radii: (Float, Float) = (12, 40) { didSet { lastSeq = 0 } }
+    /// When the first camera frame was drawn: the glass settles from there,
+    /// so it plays over the picture rather than over an empty slab.
+    private var openedAt: CFTimeInterval?
+    private static let settle: CFTimeInterval = 1.1
+
+    /// Critically damped from 1 to 0 (no wobble), like the island's springs.
+    private func glassAmount(now: CFTimeInterval) -> Float {
+        guard let openedAt, !Motion.reduceMotion else { return 0 }
+        let t = now - openedAt
+        guard t < Self.settle else { return 0 }
+        let w = 6.5
+        return Float((1 + w * t) * exp(-w * t))
+    }
 
     init(frames: FrameStore) {
         self.frames = frames
@@ -107,8 +125,11 @@ final class LensRenderer: NSObject, @preconcurrency MTKViewDelegate {
         guard let shared = Self.shared, let cache,
               let (pb, seq) = frames.latest() else { return }
         let size = view.drawableSize
-        // Nothing new to show: leave the last frame on screen.
-        if seq == lastSeq, size == lastSize { return }
+        let now = CACurrentMediaTime()
+        let glass = glassAmount(now: now)
+        // Nothing new to show: leave the last frame on screen (the opening
+        // glass redraws every tick until it has settled).
+        if seq == lastSeq, size == lastSize, glass == 0, openedAt != nil { return }
         guard size.width > 0, size.height > 0 else { return }
 
         let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
@@ -121,6 +142,7 @@ final class LensRenderer: NSObject, @preconcurrency MTKViewDelegate {
               let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
         lastSeq = seq
         lastSize = size
+        if openedAt == nil { openedAt = now }
 
         let scale = Float(size.width / max(1, view.bounds.width))
         var u = LensUniforms(
@@ -132,7 +154,8 @@ final class LensRenderer: NSObject, @preconcurrency MTKViewDelegate {
             warp: 1.0,
             dispersion: 24 * scale,
             scale: scale,
-            inset: radii.0 * scale)
+            inset: radii.0 * scale,
+            glass: openedAt == nil ? 1 : glass)
         enc.setRenderPipelineState(shared.pipeline)
         enc.setFragmentTexture(tex, index: 0)
         enc.setFragmentSamplerState(shared.sampler, index: 0)
@@ -161,6 +184,7 @@ struct Lens {
     float dispersion; // rainbow spread at the very edge, px
     float scale;
     float inset;   // view overhang on each side, under the top flares, px
+    float glass;   // 1 = the whole picture is one thick lens, 0 = rim only
 };
 
 struct VOut { float4 pos [[position]]; };
@@ -206,10 +230,13 @@ fragment float4 lensFragment(VOut in [[stage_in]],
     float2 p = in.pos.xy;
     // Opaque right to the edge: the island's own clip rounds the corners,
     // so no half-transparent seam shows the dark backing through.
+    float g = L.glass;
     float sd = sdShape(p, L);
     float d = max(-sd, 0.0);                     // px in from the edge
-    float t = saturate(1.0 - d / L.bezel);       // 1 at the edge, 0 inside
-    if (t <= 0.0) {
+    // Opening: the bent band is much wider, so the whole face curves.
+    float bezel = L.bezel * (1.0 + 2.5 * g);
+    float t = saturate(1.0 - d / bezel);         // 1 at the edge, 0 inside
+    if (t <= 0.0 && g <= 0.0) {
         return float4(cam.sample(smp, camUV(p, L)).rgb, 1.0);
     }
 
@@ -221,15 +248,27 @@ fragment float4 lensFragment(VOut in [[stage_in]],
 
     // Lens profile: flat in the middle, curving hard at the rim.
     float bend = pow(t, 1.6);
-    float2 base = p - n * (L.bezel * L.warp * bend);
+    float2 base = p - n * (bezel * L.warp * (1.0 + 0.6 * g) * bend);
 
-    // Dispersion: each wavelength bends a little differently.
+    // Opening: one big convex lens over the whole face, magnifying the
+    // middle (a dome, so there is no seam down the centre).
+    float2 c = L.size * 0.5;
+    float2 hv = (p - c) / c;
+    float dome = 0.24 * g * (1.0 - 0.45 * saturate(dot(hv, hv)));
+    base -= (p - c) * dome;
+
+    // Dispersion: each wavelength bends a little differently. While
+    // opening, the samples also spread on a spiral, which frosts the glass.
     float3 col = float3(0.0), wsum = float3(0.0);
     const int N = 12;
+    float frost = 9.0 * L.scale * g;
     for (int i = 0; i < N; i++) {
         float w = float(i) / float(N - 1);
         float3 k = spectrum(w);
         float2 q = base - n * (L.dispersion * bend * (w - 0.5) * 2.0);
+        q -= (p - c) * (0.05 * g * (w - 0.5));
+        float a = float(i) * 2.39996;
+        q += float2(cos(a), sin(a)) * frost * sqrt((float(i) + 0.5) / float(N));
         col += cam.sample(smp, camUV(q, L)).rgb * k;
         wsum += k;
     }
@@ -252,6 +291,17 @@ fragment float4 lensFragment(VOut in [[stage_in]],
     col += (1.0 - col) * glow;
     col += iris * irisAmt * 0.6;
     col += rimTint * rim * 0.55;
+
+    if (g > 0.0) {
+        // Milky body of the thick glass, lifting as it clears.
+        col = mix(col, col * 0.86 + 0.1, 0.55 * g);
+        // A sheen sweeping diagonally across as the glass settles.
+        float2 uvn = p / L.size;
+        float along = dot(uvn, normalize(float2(1.0, 0.55)));
+        float pos = mix(1.45, -0.35, g);
+        float sheen = exp(-pow((along - pos) / 0.13, 2.0)) * sin(3.14159 * g);
+        col += (1.0 - col) * sheen * 0.32;
+    }
     return float4(saturate(col), 1.0);
 }
 """

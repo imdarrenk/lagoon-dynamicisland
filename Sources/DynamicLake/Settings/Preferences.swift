@@ -52,6 +52,8 @@ final class Preferences: ObservableObject {
     @Published var calendarHeadsUp: Bool { didSet { defaults.set(calendarHeadsUp, forKey: Keys.calendarHeadsUp) } }
     /// Browser download progress in the wings.
     @Published var downloadsEnabled: Bool { didSet { defaults.set(downloadsEnabled, forKey: Keys.downloadsEnabled) } }
+    /// Coding agent (Claude Code) status in the island.
+    @Published var agentsEnabled: Bool { didSet { defaults.set(agentsEnabled, forKey: Keys.agentsEnabled) } }
     @Published var hapticsEnabled: Bool { didSet { defaults.set(hapticsEnabled, forKey: Keys.hapticsEnabled) } }
     /// Blur and dim the rest of the screen while the island is expanded.
     @Published var backdropBlur: Bool { didSet { defaults.set(backdropBlur, forKey: Keys.backdropBlur) } }
@@ -86,6 +88,7 @@ final class Preferences: ObservableObject {
         static let calendarEnabled = "calendarEnabled"
         static let calendarHeadsUp = "calendarHeadsUp"
         static let downloadsEnabled = "downloadsEnabled"
+        static let agentsEnabled = "agentsEnabled"
         static let hapticsEnabled = "hapticsEnabled"
         static let backdropBlur = "backdropBlur"
         static let shelfDropEnabled = "shelfDropEnabled"
@@ -123,6 +126,7 @@ final class Preferences: ObservableObject {
             Keys.calendarEnabled: true,
             Keys.calendarHeadsUp: true,
             Keys.downloadsEnabled: true,
+            Keys.agentsEnabled: true,
             Keys.hapticsEnabled: true,
             Keys.backdropBlur: true,
             Keys.hoverDelay: 0.08,
@@ -158,6 +162,7 @@ final class Preferences: ObservableObject {
         calendarEnabled = defaults.bool(forKey: Keys.calendarEnabled)
         calendarHeadsUp = defaults.bool(forKey: Keys.calendarHeadsUp)
         downloadsEnabled = defaults.bool(forKey: Keys.downloadsEnabled)
+        agentsEnabled = defaults.bool(forKey: Keys.agentsEnabled)
         hapticsEnabled = defaults.bool(forKey: Keys.hapticsEnabled)
         backdropBlur = defaults.bool(forKey: Keys.backdropBlur)
         displayID = UInt32(truncatingIfNeeded: defaults.integer(forKey: Keys.displayID))

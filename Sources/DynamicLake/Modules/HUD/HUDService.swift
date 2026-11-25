@@ -36,10 +36,14 @@ final class HUDService: ObservableObject {
     private let prefs = Preferences.shared
     private var tap: MediaKeyTap?
     private var permissionTimer: Timer?
-    private var brightnessAnim: Timer?
+    /// Brightness fade. Every frame starts from the value we last wrote,
+    /// never from a hardware read: mid-fade reads lag behind, and restarting
+    /// from them made the level saw up and down (and auto-brightness learn
+    /// the low points).
     private var brightnessTarget: Float?
-    private var brightnessFrom: Float = 0
-    private var brightnessStep = 0
+    private var brightnessWritten: Float = 0
+    private var brightnessSetAt: Date = .distantPast
+    private var brightnessFade: Timer?
     private var promptWindow: NSWindow?
     private var changeObservers: [(NotificationCenter, NSObjectProtocol)] = []
 
@@ -69,8 +73,8 @@ final class HUDService: ObservableObject {
         tap = nil
         permissionTimer?.invalidate()
         permissionTimer = nil
-        brightnessAnim?.invalidate()
-        brightnessAnim = nil
+        brightnessFade?.invalidate()
+        brightnessFade = nil
         controller.remove(.hud)
     }
 
@@ -214,9 +218,10 @@ final class HUDService: ObservableObject {
             }
             show(.volume, level: VolumeControl.volume, muted: m)
         case .brightnessUp, .brightnessDown:
-            let base = brightnessTarget ?? BrightnessControl.brightness
+            let recent = Date().timeIntervalSince(brightnessSetAt) < 0.6
+            let base = (recent ? brightnessTarget : nil) ?? BrightnessControl.brightness
             let b = stepped(base, key == .brightnessUp ? 1 : -1)
-            animateBrightness(to: b)
+            fadeBrightness(to: b)
             show(.brightness, level: b, muted: false)
         case .keyboardUp, .keyboardDown:
             let kb = KeyboardBacklightControl.shared
@@ -252,10 +257,10 @@ final class HUDService: ObservableObject {
             if VolumeControl.isMuted { VolumeControl.isMuted = false }
             VolumeControl.volume = v
         case .brightness:
-            brightnessAnim?.invalidate()
-            brightnessAnim = nil
-            brightnessTarget = nil
-            BrightnessControl.set(v)
+            brightnessFade?.invalidate()
+            brightnessFade = nil
+            writeBrightness(v)
+            brightnessTarget = v
         case .keyboard:
             KeyboardBacklightControl.shared.set(v)
         }
@@ -286,27 +291,40 @@ final class HUDService: ObservableObject {
         }
     }
 
-    /// Brightness glides to the new step (~120 ms) the way macOS does.
-    private func animateBrightness(to target: Float) {
-        brightnessAnim?.invalidate()
+    private func writeBrightness(_ value: Float) {
+        brightnessWritten = value
+        brightnessSetAt = Date()
+        BrightnessControl.set(value)
+    }
+
+    /// Fades to the new step (ease-out, ~250 ms). A press mid-fade
+    /// retargets from wherever the fade has got to, so holding the key
+    /// glides continuously instead of jumping.
+    private func fadeBrightness(to target: Float) {
+        let recent = Date().timeIntervalSince(brightnessSetAt) < 0.6
+        let from = recent ? brightnessWritten : BrightnessControl.brightness
         brightnessTarget = target
-        brightnessFrom = BrightnessControl.brightness
-        brightnessStep = 0
-        let t = Timer(timeInterval: 0.015, repeats: true) { [weak self] timer in
+        brightnessFade?.invalidate()
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, abs(target - from) > 0.001 else {
+            brightnessFade = nil
+            writeBrightness(target)
+            return
+        }
+        let start = CACurrentMediaTime()
+        let duration = 0.25
+        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
-                guard let self, let target = self.brightnessTarget else { timer.invalidate(); return }
-                self.brightnessStep += 1
-                let p = Float(self.brightnessStep) / 8
-                let eased = 1 - (1 - p) * (1 - p)
-                BrightnessControl.set(self.brightnessFrom + (target - self.brightnessFrom) * eased)
-                if self.brightnessStep >= 8 {
+                guard let self else { timer.invalidate(); return }
+                let p = Float(min(1, (CACurrentMediaTime() - start) / duration))
+                let eased = 1 - pow(1 - p, 3)
+                self.writeBrightness(from + (target - from) * eased)
+                if p >= 1 {
                     timer.invalidate()
-                    self.brightnessAnim = nil
-                    self.brightnessTarget = nil
+                    self.brightnessFade = nil
                 }
             }
         }
         RunLoop.main.add(t, forMode: .common)
-        brightnessAnim = t
+        brightnessFade = t
     }
 }

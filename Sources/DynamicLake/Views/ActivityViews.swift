@@ -24,6 +24,8 @@ struct ActivityCompactView: View {
             CalendarCompactView(service: modules.calendar, layout: layout)
         case .download:
             DownloadCompactView(service: modules.downloads, layout: layout)
+        case .agent:
+            AgentCompactView(service: modules.agents, layout: layout)
         case .shelf:
             ShelfCompactView(store: modules.shelf, drop: modules.drop, controller: controller, layout: layout)
         case .unlock:
@@ -91,6 +93,8 @@ struct ActivityPeekView: View {
             CalendarPeekView(service: modules.calendar, layout: layout)
         case .download:
             DownloadPeekView(service: modules.downloads, layout: layout)
+        case .agent:
+            AgentPeekView(service: modules.agents, layout: layout)
         case .hud:
             HUDPeekView(hud: modules.hud, bluetooth: modules.bluetooth, layout: layout)
         case .demoAlert, .batteryWing, .shelf, .unlock:
@@ -120,6 +124,8 @@ struct ActivityBubbleContent: View {
             CalendarBubbleView(service: modules.calendar, size: size)
         case .download:
             DownloadBubbleView(service: modules.downloads, size: size)
+        case .agent:
+            AgentBubbleView(service: modules.agents, size: size)
         case .shelf:
             ShelfBubbleView(store: modules.shelf, size: size)
         case .demoAlert:

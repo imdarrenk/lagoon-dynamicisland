@@ -118,6 +118,14 @@ struct IslandLayout: Equatable {
         return m
     }
 
+    /// Agent peek: a header plus up to three recent steps.
+    var peekAgent: IslandMetrics {
+        var m = peek
+        m.width = max(notch.width + 260, 460)
+        m.height = notch.height + 112
+        return m
+    }
+
     var expanded: IslandMetrics {
         IslandMetrics(width: max(notch.width + 348, 548), height: notch.height + 172,
                       topRadius: 12, bottomRadius: 32)
@@ -373,6 +381,7 @@ final class IslandController: ObservableObject {
         if state == .compact, primary?.id == .hud { base = layout.compactHUD }
         else if state == .compact, primary?.wideWings == true { base = layout.compactWide }
         else if state == .peek, peekActivity == .device { base = layout.peekDevice }
+        else if state == .peek, peekActivity == .agent { base = layout.peekAgent }
         else if state == .expanded, selectedTab == .mirror { base = layout.expandedMirror }
         else if state == .expanded, selectedTab == .nowPlaying { base = layout.expandedMusic }
         else if state == .expanded, selectedTab == .calendar { base = layout.expandedCalendar }
@@ -468,7 +477,7 @@ final class IslandController: ObservableObject {
     /// Charging and device alerts: hovering opens their own peek rather
     /// than the switcher or the expanded (music) island.
     private func hoverPeekID(_ a: Activity?) -> ActivityID? {
-        guard let id = a?.id, id == .battery || id == .device else { return nil }
+        guard let id = a?.id, id == .battery || id == .device || id == .agent else { return nil }
         return id
     }
 
@@ -840,7 +849,7 @@ final class IslandController: ObservableObject {
         case .nowPlaying: .nowPlaying
         case .calendar: .calendar
         case .shelf: .shelf
-        case .demoAlert, .hud, .battery, .batteryWing, .device, .download, .unlock: nil
+        case .demoAlert, .hud, .battery, .batteryWing, .device, .download, .agent, .unlock: nil
         }
     }
 
@@ -865,7 +874,7 @@ final class IslandController: ObservableObject {
                 if self.state == .compact, self.canPeek(self.primary) {
                     self.armSwitcher()
                 } else if self.state == .peek,
-                          [.battery, .device, .hud].contains(self.peekActivity) {
+                          [.battery, .device, .hud, .agent].contains(self.peekActivity) {
                     // Hovering a charging / device / volume peek holds it
                     // (the volume one turns into a slider) instead of
                     // expanding to the music.

@@ -15,6 +15,8 @@ enum ActivityID: String, Hashable, CaseIterable {
     case device
     /// Meeting-soon heads-up.
     case calendar
+    /// Coding agents (Claude Code) working, waiting or just finished.
+    case agent
     /// Browser downloads in ~/Downloads.
     case download
     /// Files and snippets held on the Shelf: a folder in the wings.
@@ -35,6 +37,7 @@ enum ActivityPriority: Int, Comparable {
     case nowPlaying = 10
     case calendar = 35
     case download = 40
+    case agent = 45
     /// Below the HUD, so pressing volume during an AirPods alert still answers.
     case device = 50
     case hud = 60

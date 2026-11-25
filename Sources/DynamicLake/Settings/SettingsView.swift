@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, nowPlaying, shelf, controls, calendar, about
+    case general, nowPlaying, shelf, controls, calendar, agents, about
     var id: String { rawValue }
 
     var title: String {
@@ -13,6 +13,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .shelf: "Shelf & Clipboard"
         case .controls: "Volume & Battery"
         case .calendar: "Calendar & Downloads"
+        case .agents: "Coding Agents"
         case .about: "About"
         }
     }
@@ -24,6 +25,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .shelf: "tray.full.fill"
         case .controls: "speaker.wave.2.fill"
         case .calendar: "calendar"
+        case .agents: "asterisk"
         case .about: "info.circle.fill"
         }
     }
@@ -35,6 +37,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .shelf: .blue
         case .controls: .green
         case .calendar: .red
+        case .agents: .orange
         case .about: .indigo
         }
     }
@@ -87,6 +90,8 @@ struct SettingsView: View {
             ControlsPane(hud: modules.hud, hasBattery: modules.battery.hasBattery)
         case .calendar:
             CalendarPane(calendar: modules.calendar)
+        case .agents:
+            AgentsPane(agents: modules.agents)
         case .about:
             AboutPane()
         }
@@ -414,6 +419,38 @@ private struct CalendarPane: View {
                 Text("Downloads")
             } footer: {
                 Text("Progress of files saving to your Downloads folder shows in the wings.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct AgentsPane: View {
+    @ObservedObject private var prefs = Preferences.shared
+    @ObservedObject var agents: AgentService
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Show Agent Status", isOn: $prefs.agentsEnabled)
+                LabeledContent("Claude Code") {
+                    if agents.connected {
+                        HStack(spacing: 8) {
+                            StatusDot(ok: true)
+                            Text("Connected").foregroundStyle(.secondary)
+                            Button("Disconnect") { agents.disconnect() }
+                        }
+                    } else {
+                        Button("Connect…") { agents.connect() }
+                    }
+                }
+                if let error = agents.connectError {
+                    Text(error).font(.callout).foregroundStyle(.red)
+                }
+            } header: {
+                Text("Coding Agents")
+            } footer: {
+                Text("While Claude Code works, its mark turns beside the notch with the time elapsed. Hover it to see the steps, and a short card shows when it needs you or finishes. Connecting adds a small hook to ~/.claude/settings.json (a backup is kept next to it); Disconnect removes only that hook.")
             }
         }
         .formStyle(.grouped)
