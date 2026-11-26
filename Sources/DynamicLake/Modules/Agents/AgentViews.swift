@@ -1,42 +1,122 @@
+import AppKit
 import SwiftUI
 
 let agentOrange = Color(red: 0.85, green: 0.47, blue: 0.34)
 private let waitAmber = Color(red: 1, green: 0.72, blue: 0.25)
 
 /// The agent's mark: a burst that turns while it works and settles when idle.
+/// The turn and pulse run in Core Animation (a layer animation the window
+/// server plays), not a per-frame SwiftUI timeline, so working costs the app
+/// next to nothing.
 struct AgentMark: View {
     var working: Bool
     var size: CGFloat = 16
     var color: Color = agentOrange
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !working || Motion.reduceMotion)) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate
-            let angle = working && !Motion.reduceMotion ? (t * 70).truncatingRemainder(dividingBy: 360) : 0
-            let pulse = working && !Motion.reduceMotion ? 1 + 0.08 * sin(t * 4) : 1
-            Image(systemName: "asterisk")
-                .font(.system(size: size, weight: .heavy))
-                .foregroundStyle(color)
-                .rotationEffect(.degrees(angle))
-                .scaleEffect(pulse)
-        }
-        .frame(width: size + 4, height: size + 4)
+        let ns = NSColor(color)
+        SpinningLayer(key: "asterisk|\(size)|\(ns)", image: {
+            NSImage(systemSymbolName: "asterisk", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: size, weight: .heavy)
+                    .applying(.init(paletteColors: [ns])))
+        }, period: 360.0 / 70, pulse: true, spinning: working && !Motion.reduceMotion)
+            .frame(width: size + 4, height: size + 4)
+            .accessibilityHidden(true)
     }
 }
 
-/// Small spinning arc for "working".
+/// An image on its own layer, turned (and optionally pulsed) by layer
+/// animations, so the app does no per-frame work while it spins.
+private struct SpinningLayer: NSViewRepresentable {
+    /// Identifies the image; it's only redrawn when this changes.
+    let key: String
+    let image: () -> NSImage?
+    let period: Double
+    let pulse: Bool
+    let spinning: Bool
+
+    final class Host: NSView {
+        let mark = CALayer()
+        var key = ""
+        var spinning = false
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            layer?.addSublayer(mark)
+            mark.contentsGravity = .center
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override func layout() {
+            super.layout()
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            mark.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            CATransaction.commit()
+        }
+        override func viewDidChangeBackingProperties() {
+            super.viewDidChangeBackingProperties()
+            mark.contentsScale = window?.backingScaleFactor ?? 2
+        }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> Host { Host() }
+
+    func updateNSView(_ v: Host, context: Context) {
+        if v.key != key, let img = image() {
+            v.key = key
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            v.mark.bounds = CGRect(origin: .zero, size: img.size)
+            v.mark.contentsScale = v.window?.backingScaleFactor ?? 2
+            v.mark.contents = img.layerContents(forContentsScale: v.mark.contentsScale)
+            CATransaction.commit()
+        }
+        guard v.spinning != spinning else { return }
+        v.spinning = spinning
+        guard spinning else { v.mark.removeAllAnimations(); return }
+        let turn = CABasicAnimation(keyPath: "transform.rotation.z")
+        // Clockwise, like the SwiftUI version.
+        turn.fromValue = 0
+        turn.toValue = -Double.pi * 2
+        turn.duration = period
+        turn.repeatCount = .infinity
+        turn.isRemovedOnCompletion = false
+        v.mark.add(turn, forKey: "turn")
+        if pulse {
+            let p = CABasicAnimation(keyPath: "transform.scale")
+            p.fromValue = 0.92
+            p.toValue = 1.08
+            p.duration = .pi / 4
+            p.autoreverses = true
+            p.repeatCount = .infinity
+            p.isRemovedOnCompletion = false
+            p.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            v.mark.add(p, forKey: "pulse")
+        }
+    }
+}
+
+/// Small spinning arc for "working", spun by Core Animation.
 private struct AgentSpinner: View {
     var size: CGFloat = 13
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: Motion.reduceMotion)) { ctx in
-            let a = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1) * 360
-            Circle()
-                .trim(from: 0, to: 0.7)
-                .stroke(.white.opacity(0.7), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
-                .rotationEffect(.degrees(a))
+        SpinningLayer(key: "arc|\(size)", image: { Self.arc(size) }, period: 1, pulse: false,
+                      spinning: !Motion.reduceMotion)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+
+    private static func arc(_ size: CGFloat) -> NSImage {
+        NSImage(size: NSSize(width: size, height: size), flipped: false) { r in
+            let p = NSBezierPath()
+            let c = NSPoint(x: r.midX, y: r.midY)
+            p.appendArc(withCenter: c, radius: (size - 1.8) / 2, startAngle: 90, endAngle: 90 - 252, clockwise: true)
+            p.lineWidth = 1.8
+            p.lineCapStyle = .round
+            NSColor.white.withAlphaComponent(0.7).setStroke()
+            p.stroke()
+            return true
         }
-        .frame(width: size, height: size)
     }
 }
 
@@ -54,10 +134,15 @@ private struct ElapsedText: View {
 
     var body: some View {
         if let until {
-            Text(elapsed(since, until))
+            Text(elapsed(since, until)).monospacedDigit()
         } else {
+            // Rolling digits: each second the changed digits roll up.
             TimelineView(.periodic(from: since, by: 1)) { ctx in
+                let s = max(0, Int(ctx.date.timeIntervalSince(since)))
                 Text(elapsed(since, ctx.date))
+                    .monospacedDigit()
+                    .contentTransition(.numericText(value: Double(s)))
+                    .animation(Motion.reduceMotion ? nil : Motion.small, value: s)
             }
         }
     }
@@ -130,17 +215,102 @@ struct AgentPeekView: View {
         VStack(spacing: 0) {
             Color.clear.frame(height: layout.notch.height)
             if let s = service.focus {
-                VStack(alignment: .leading, spacing: 8) {
-                    header(s)
-                    steps(s)
-                }
-                .padding(.horizontal, size.bottomRadius * 0.8)
-                .padding(.top, 8)
+                AgentSessionDetail(session: s, others: service.liveCount - 1, stepLimit: 3)
+                    .padding(.horizontal, size.bottomRadius * 0.8 + 10)
+                    .padding(.top, 12)
             }
             Spacer(minLength: 0)
         }
         .frame(width: size.width, height: size.height)
         .animation(Motion.small, value: service.focus)
+    }
+}
+
+/// The island's Claude Code tab: the session in focus with its recent
+/// steps, and any other sessions listed beside it.
+struct AgentTabView: View {
+    @ObservedObject var service: AgentService
+
+    var body: some View {
+        let focus = service.focus
+        let others = service.sessions.filter { $0.id != focus?.id }
+        Group {
+            if let focus {
+                HStack(alignment: .top, spacing: 14) {
+                    AgentSessionDetail(session: focus, others: 0, stepLimit: 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if !others.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(others.prefix(4)) { row($0) }
+                        }
+                        .frame(width: 150, alignment: .leading)
+                    }
+                }
+            } else {
+                empty
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(Motion.small, value: service.sessions)
+    }
+
+    private func row(_ s: AgentSession) -> some View {
+        HStack(spacing: 7) {
+            AgentMark(working: s.phase == .working, size: 10, color: color(s))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(s.project)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                Text(label(s))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.white.opacity(0.45))
+            }
+            .lineLimit(1)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.white.opacity(0.06)))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var empty: some View {
+        EmptyStateView(symbol: "asterisk", title: "No Claude Code sessions",
+                       subtitle: service.connected ? "Start one in a terminal and it shows up here."
+                                                   : "Turn on agent status in Settings → Coding Agents.")
+    }
+
+    private func color(_ s: AgentSession) -> Color {
+        switch s.phase {
+        case .done: .green
+        case .waiting: waitAmber
+        case .idle: .white.opacity(0.4)
+        case .working: agentOrange
+        }
+    }
+
+    private func label(_ s: AgentSession) -> String {
+        switch s.phase {
+        case .waiting: "Needs input"
+        case .working: s.current?.tool ?? "Working"
+        case .done: "Finished"
+        case .idle: "Idle"
+        }
+    }
+}
+
+/// One session: mark, project, status and elapsed time, then its most
+/// recent steps.
+private struct AgentSessionDetail: View {
+    let session: AgentSession
+    /// Other live sessions, shown as a "+n" badge.
+    let others: Int
+    let stepLimit: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            header(session)
+            if !session.steps.isEmpty { steps(session) }
+        }
     }
 
     private func header(_ s: AgentSession) -> some View {
@@ -155,8 +325,8 @@ struct AgentPeekView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                    if service.liveCount > 1 {
-                        Text("+\(service.liveCount - 1)")
+                    if others > 0 {
+                        Text("+\(others)")
                             .font(.system(size: 10.5, weight: .bold).monospacedDigit())
                             .foregroundStyle(.white.opacity(0.6))
                             .padding(.horizontal, 5).padding(.vertical, 1)
@@ -191,7 +361,7 @@ struct AgentPeekView: View {
     }
 
     private func steps(_ s: AgentSession) -> some View {
-        let recent = Array(s.steps.suffix(3))
+        let recent = Array(s.steps.suffix(stepLimit))
         return VStack(alignment: .leading, spacing: 5) {
             ForEach(recent) { step in
                 HStack(spacing: 8) {

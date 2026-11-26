@@ -79,6 +79,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         sub.addItem(item("Simulate Device Disconnected", #selector(simulateAirPodsGone)))
         sub.addItem(item("Simulate Device Low Battery", #selector(simulateAirPodsLow)))
         sub.addItem(item("Simulate Unlock", #selector(simulateUnlock)))
+        sub.addItem(item("Simulate Drive Plugged In (cycles)", #selector(simulateDrive)))
+        sub.addItem(item("Simulate Drive Removed", #selector(simulateDriveGone)))
         root.submenu = sub
         return root
     }
@@ -107,6 +109,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func simulateAirPodsGone() { windowManager.modules.bluetooth.simulate(.disconnected) }
     @objc private func simulateAirPodsLow() { windowManager.modules.bluetooth.simulate(.lowBattery) }
     @objc private func simulateUnlock() { windowManager.modules.unlock.show() }
+    @objc private func simulateDrive() { windowManager.modules.drives.simulate(connect: true) }
+    @objc private func simulateDriveGone() { windowManager.modules.drives.simulate(connect: false) }
     @objc private func openHistory() { windowManager.openClipboardHistory() }
     @objc private func openSettingsWindow() { openSettings() }
     @objc private func quit() { NSApp.terminate(nil) }

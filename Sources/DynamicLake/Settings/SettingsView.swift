@@ -153,7 +153,6 @@ private struct GeneralPane: View {
 
             Section("Feel") {
                 Toggle("Haptic Feedback", isOn: $prefs.hapticsEnabled)
-                Toggle("Island Shadow", isOn: $prefs.backdropBlur)
                 Toggle("Lock Screen Padlock", isOn: $prefs.unlockAnimation)
                 LabeledSlider(title: "Mirror Size", value: $prefs.mirrorSize, range: 0.7...1.3,
                               format: { "\(Int(($0 * 100).rounded()))%" })

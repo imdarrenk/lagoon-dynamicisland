@@ -9,7 +9,7 @@ import SwiftUI
 /// rainbow fringe, and catches light along a thin rim.
 ///
 /// On opening, the whole picture starts as one thick, frosted lens (bulged,
-/// split, a sheen sweeping across) and settles into that thin rim.
+/// split) and settles into that thin rim.
 struct LensCameraView: NSViewRepresentable {
     let frames: FrameStore
     /// Picture corner radii, in points.
@@ -295,12 +295,6 @@ fragment float4 lensFragment(VOut in [[stage_in]],
     if (g > 0.0) {
         // Milky body of the thick glass, lifting as it clears.
         col = mix(col, col * 0.86 + 0.1, 0.55 * g);
-        // A sheen sweeping diagonally across as the glass settles.
-        float2 uvn = p / L.size;
-        float along = dot(uvn, normalize(float2(1.0, 0.55)));
-        float pos = mix(1.45, -0.35, g);
-        float sheen = exp(-pow((along - pos) / 0.13, 2.0)) * sin(3.14159 * g);
-        col += (1.0 - col) * sheen * 0.32;
     }
     return float4(saturate(col), 1.0);
 }

@@ -35,115 +35,121 @@ struct ExpandedView: View {
         case .calendar:
             CalendarTabView(service: modules.calendar)
                 .padding(.top, layout.expandedContentTop)
+        case .drives:
+            DrivesTabView(service: modules.drives, controller: controller)
+                .padding(.top, layout.expandedContentTop)
+        case .agents:
+            AgentTabView(service: modules.agents)
+                .padding(.top, layout.expandedContentTop)
         }
     }
 }
 
-/// Liquid-glass pill under the expanded island: one button per tab, the
-/// selected one on a brighter inner capsule; the Shelf shows its count.
+/// The tab switcher under the expanded island, built the way Apple's own
+/// Liquid Glass tab bar is: one system glass capsule, the selected tab on
+/// a soft fill inside it, and, while pressed, an interactive glass lens
+/// that lifts out of the bar and follows the finger. No hand-drawn rims or
+/// shadows: the system glass does the light. (AppKit's segmented control
+/// can't do this in a panel that's never key: it drew grey and divided.)
 struct IslandTabBar: View {
     @ObservedObject var controller: IslandController
     @ObservedObject var shelf: ShelfStore
-    @Namespace private var glassSpace
     /// Finger x while pressing the bar (nil when not touched). `@State` is
     /// a macro, unavailable with the Command Line Tools.
     private let pressX = State<CGFloat?>(initialValue: nil)
 
     private static let inset: CGFloat = 4
-    private static let spacing: CGFloat = 2
-    private static let lensScale: CGFloat = 1.18
 
-    /// Native Liquid Glass throughout: the track and the selection lens are
-    /// both system glass in one `GlassEffectContainer`, so the lens melts
-    /// into the track as it slides and bulges out of it while pressed.
     var body: some View {
         let size = controller.layout.tabBarSize
-        let tabs = IslandTab.allCases
-        let slot = (size.width - Self.inset * 2 - Self.spacing * CGFloat(tabs.count - 1)) / CGFloat(tabs.count)
+        let tabs = controller.layout.tabs
+        let slot = (size.width - Self.inset * 2) / CGFloat(tabs.count)
         let index = tabs.firstIndex(of: controller.selectedTab) ?? 0
         let pressing = pressX.wrappedValue != nil
         let glass = controller.tabGlass
         let first = center(0, slot), last = center(tabs.count - 1, slot)
-        // The lens rides under the finger while pressed (clamped to the
-        // bar), then settles on the selected tab.
         let lensX = pressX.wrappedValue.map { min(max($0, first), last) } ?? center(index, slot)
-        let lensSize = CGSize(width: slot, height: size.height - Self.inset * 2)
+        let rest = CGSize(width: slot, height: size.height - Self.inset * 2)
+        let lifted = CGSize(width: slot + 18, height: size.height + 12)
 
         ZStack(alignment: .topLeading) {
-            // Glass from the moment the bar appears (see
-            // `IslandController.tabGlass`); `.identity` only for the frame
-            // before closing, so no live glass is frozen into the close.
-            GlassEffectContainer(spacing: 8) {
-                ZStack(alignment: .topLeading) {
-                    Color.clear
-                        .frame(width: size.width, height: size.height)
-                        .glassEffect(glass ? .clear : .identity, in: Capsule(style: .continuous))
-                        .glassEffectID("track", in: glassSpace)
-                    Color.clear
-                        .frame(width: lensSize.width, height: lensSize.height)
-                        .glassEffect(glass ? .clear.tint(.white.opacity(pressing ? 0.06 : 0.12)).interactive()
-                                           : .identity,
-                                     in: Capsule(style: .continuous))
-                        .glassEffectID("lens", in: glassSpace)
-                        .scaleEffect(pressing ? Self.lensScale : 1)
-                        .position(x: lensX, y: size.height / 2)
-                }
-            }
-            .steadyGlass()
-            .allowsHitTesting(false)
-
-            HStack(spacing: Self.spacing) {
+            // The bar: one system glass capsule. `.identity` only for the
+            // frame before closing, so no live glass is frozen into it.
+            Color.clear
+                .frame(width: size.width, height: size.height)
+                .glassEffect(glass ? .regular : .identity, in: Capsule(style: .continuous))
+            // At rest the selection is just a fill inside the glass.
+            Capsule(style: .continuous)
+                .fill(.white.opacity(pressing ? 0 : 0.14))
+                .frame(width: rest.width, height: rest.height)
+                .position(x: lensX, y: size.height / 2)
+            // Held: a clear interactive lens lifts out of the bar.
+            Color.clear
+                .frame(width: pressing ? lifted.width : rest.width,
+                       height: pressing ? lifted.height : rest.height)
+                .glassEffect(glass && pressing ? .clear.interactive() : .identity,
+                             in: Capsule(style: .continuous))
+                .opacity(pressing ? 1 : 0)
+                .position(x: lensX, y: size.height / 2)
+            HStack(spacing: 0) {
                 ForEach(tabs) { tab in label(tab, slot: slot) }
             }
-            .padding(Self.inset)
-            .allowsHitTesting(false)
+            .padding(.horizontal, Self.inset)
+            .frame(height: size.height)
         }
-        .animation(pressing ? .interactiveSpring(response: 0.2, dampingFraction: 0.82)
-                            : .spring(response: 0.35, dampingFraction: 0.75), value: lensX)
-        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: pressing)
+        .environment(\.colorScheme, .dark)
+        .steadyGlass()
+        .allowsHitTesting(true)
+        .animation(pressing ? .interactiveSpring(response: 0.2, dampingFraction: 0.86)
+                            : .spring(response: 0.35, dampingFraction: 0.8), value: lensX)
+        .animation(.spring(response: 0.3, dampingFraction: 0.72), value: pressing)
         .frame(width: size.width, height: size.height)
         .contentShape(Capsule())
         // Press anywhere, then slide across the icons: the tab under the
         // finger is picked as it's crossed, one tap per change.
         .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
             .onChanged { g in
+                // The press itself already clicks the trackpad; only
+                // sliding onto another tab taps.
+                let sliding = pressX.wrappedValue != nil
                 pressX.wrappedValue = g.location.x
-                pick(at: g.location.x, slot: slot)
+                pick(at: g.location.x, slot: slot, haptic: sliding)
             }
             .onEnded { g in
-                pick(at: g.location.x, slot: slot)
+                pick(at: g.location.x, slot: slot, haptic: true)
                 pressX.wrappedValue = nil
             })
     }
 
     private func center(_ i: Int, _ slot: CGFloat) -> CGFloat {
-        Self.inset + slot / 2 + CGFloat(i) * (slot + Self.spacing)
+        Self.inset + slot / 2 + CGFloat(i) * slot
     }
 
-    private func pick(at x: CGFloat, slot: CGFloat) {
-        let tabs = IslandTab.allCases
-        let i = min(max(Int(((x - Self.inset) / (slot + Self.spacing)).rounded(.down)), 0), tabs.count - 1)
+    private func pick(at x: CGFloat, slot: CGFloat, haptic: Bool) {
+        let tabs = controller.layout.tabs
+        let i = min(max(Int(((x - Self.inset) / slot).rounded(.down)), 0), tabs.count - 1)
         guard tabs[i] != controller.selectedTab else { return }
-        Haptics.tap()
-        controller.selectTab(tabs[i])
+        if haptic { Haptics.tap() }
+        controller.selectTab(tabs[i], byClick: true)
     }
 
     private func label(_ tab: IslandTab, slot: CGFloat) -> some View {
         let selected = controller.selectedTab == tab
         let count = tab == .shelf ? shelf.held.count : 0
-        return HStack(spacing: 5) {
+        return HStack(spacing: 4) {
             Image(systemName: tab.symbol)
-                .font(.system(size: 12.5, weight: .semibold))
+                .font(.system(size: 15, weight: .medium))
+                .symbolVariant(selected ? .fill : .none)
             if count > 0 {
                 Text("\(count)")
-                    .font(.system(size: 11, weight: .bold).monospacedDigit())
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
                     .contentTransition(.numericText(value: Double(count)))
             }
         }
-        .foregroundStyle(.white.opacity(selected ? 1 : 0.7))
-        .shadow(color: .black.opacity(0.35), radius: 2, y: 0.5)
+        .foregroundStyle(.white.opacity(selected ? 1 : 0.6))
         .frame(width: slot)
         .frame(maxHeight: .infinity)
+        .allowsHitTesting(false)
         .help(tab.title)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(tab.title)

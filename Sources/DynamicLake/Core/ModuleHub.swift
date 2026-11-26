@@ -16,6 +16,7 @@ final class ModuleHub {
     let calendar: CalendarService
     let downloads: DownloadsService
     let agents: AgentService
+    let drives: DrivesService
     let mirror = MirrorService()
     let unlock: UnlockService
 
@@ -34,6 +35,7 @@ final class ModuleHub {
         calendar = CalendarService(controller: controller)
         downloads = DownloadsService(controller: controller)
         agents = AgentService(controller: controller)
+        drives = DrivesService(controller: controller)
         unlock = UnlockService(controller: controller)
         self.controller = controller
         // Closing on the mirror: freeze its last frame so the picture
@@ -62,6 +64,7 @@ final class ModuleHub {
         nowPlaying.start()
         battery.start()
         unlock.start()
+        drives.start()
         toggle(prefs.$hudEnabled) { $0 ? $1.hud.start() : $1.hud.stop() }
         toggle(prefs.$bluetoothEnabled) { $0 ? $1.bluetooth.start() : $1.bluetooth.stop() }
         toggle(prefs.$calendarEnabled) { $0 ? $1.calendar.start() : $1.calendar.stop() }
@@ -110,6 +113,7 @@ final class ModuleHub {
         calendar.stop()
         downloads.stop()
         agents.stop()
+        drives.stop()
         unlock.stop()
         clipboard.stop()
         shelf.flush()

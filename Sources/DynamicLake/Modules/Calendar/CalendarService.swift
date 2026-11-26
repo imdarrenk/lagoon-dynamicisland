@@ -17,6 +17,10 @@ struct CalendarEvent: Identifiable, Equatable {
     let location: String?
     /// Zoom / Meet / Teams / Webex / FaceTime link found in the event.
     var meetingURL: URL? = nil
+    var notes: String? = nil
+
+    /// Started and not over yet.
+    func isOngoing(at now: Date = .now) -> Bool { !isAllDay && start <= now && now < end }
 
     /// Where a meeting link lives in an event: its URL, location or notes.
     static func meetingLink(in texts: [String?]) -> URL? {
@@ -57,6 +61,12 @@ final class CalendarService: ObservableObject {
     @Published private(set) var events: [CalendarEvent] = []
     /// The event the heads-up activity is about.
     @Published private(set) var upcoming: CalendarEvent?
+    /// The Calendar tab shows the heads-up event in full (set when the
+    /// island is opened from that event) instead of the day and month.
+    /// The island is open on the current event rather than the day and month.
+    @Published var eventFocus = false {
+        didSet { controller.expandedFocus = eventFocus ? (tab: .calendar, id: .calendar) : nil }
+    }
     /// The Calendar tab is showing the new-event form.
     @Published private(set) var composing = false
     /// Bumped to focus the new-event title field.
@@ -84,6 +94,11 @@ final class CalendarService: ObservableObject {
     init(controller: IslandController) {
         self.controller = controller
         controller.setDismissAction(.calendar) { [weak self] in self?.dismissHeadsUp() }
+        // Opened from the event's activity or peek: show that event.
+        controller.expandObservers.append { [weak self] source in
+            guard let self else { return }
+            self.eventFocus = source == .calendar && self.upcoming != nil
+        }
     }
 
     private static var status: EKAuthorizationStatus { EKEventStore.authorizationStatus(for: .event) }
@@ -315,7 +330,8 @@ final class CalendarService: ObservableObject {
             isHoliday: title.contains("holiday") || title.contains("feiertag"),
             isBirthday: cal?.type == .birthday,
             location: e.location,
-            meetingURL: CalendarEvent.meetingLink(in: [e.url?.absoluteString, e.location, e.notes]))
+            meetingURL: CalendarEvent.meetingLink(in: [e.url?.absoluteString, e.location, e.notes]),
+            notes: e.notes?.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     // MARK: Heads-up
@@ -331,22 +347,22 @@ final class CalendarService: ObservableObject {
         }
         let now = Date()
         guard let end = Calendar.current.date(byAdding: .hour, value: 30, to: now) else { return }
+        // The heads-up runs from the lead time before an event until it
+        // ends (at least the trail time after it starts).
+        let hideAt = { (e: CalendarEvent) in max(e.end, e.start.addingTimeInterval(Self.trailTime)) }
+        let showAt = { (e: CalendarEvent) in e.start.addingTimeInterval(-self.leadTime) }
         let candidates = fetch(from: now.addingTimeInterval(-Self.trailTime), to: end)
-            .filter { !$0.isAllDay && $0.start.addingTimeInterval(Self.trailTime) > now && !dismissed.contains(Self.dismissKey($0)) }
-        guard let next = candidates.first else {
+            .filter { !$0.isAllDay && hideAt($0) > now && !dismissed.contains(Self.dismissKey($0)) }
+        // Of the events showing now, the one that starts last: a meeting
+        // about to begin takes over from a long one already running.
+        let showing = candidates.filter { showAt($0) <= now }.max { $0.start < $1.start }
+        let later = candidates.filter { showAt($0) > now }.map(showAt).min()
+        guard showing != nil || later != nil else {
             setUpcoming(nil)
             return
         }
-        let showAt = next.start.addingTimeInterval(-leadTime)
-        let hideAt = next.start.addingTimeInterval(Self.trailTime)
-        let fireAt: Date
-        if now >= showAt {
-            setUpcoming(next)
-            fireAt = hideAt
-        } else {
-            setUpcoming(nil)
-            fireAt = showAt
-        }
+        setUpcoming(showing)
+        let fireAt = [showing.map(hideAt), later].compactMap { $0 }.min() ?? now.addingTimeInterval(60)
         let t = Timer(fire: fireAt.addingTimeInterval(0.5), interval: 0, repeats: false) { [weak self] _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.scheduleHeadsUp() } }
         }
@@ -373,6 +389,7 @@ final class CalendarService: ObservableObject {
             controller.remove(.calendar)
             return
         }
+        islandLog.info("calendar heads-up \(event.id.hasPrefix("demo-") ? "demo" : "event", privacy: .public)")
         controller.register(Activity(id: .calendar, priority: .calendar))
         if !peeked.contains(event.id) {
             peeked.insert(event.id)
@@ -386,9 +403,10 @@ final class CalendarService: ObservableObject {
         let fake = CalendarEvent(id: "demo-\(UUID().uuidString)", title: "Design Review", start: start,
                                  end: start.addingTimeInterval(1800), isAllDay: false, color: .systemOrange,
                                  calendarTitle: "Work", isHoliday: false, isBirthday: false, location: "Room 4",
-                                 meetingURL: URL(string: "https://meet.google.com/abc-defg-hij"))
+                                 meetingURL: URL(string: "https://meet.google.com/abc-defg-hij"),
+                                 notes: "Walk through the new island tab bar and the event view.")
         setUpcoming(fake)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 180) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.upcoming?.id == fake.id else { return }
                 self.scheduleHeadsUp()

@@ -4,8 +4,8 @@ import SwiftUI
 /// The island's fill. Closed states are solid black so the shape melts into
 /// the hardware notch. Expanded turns into glass: opaque black through the
 /// notch band, thinning towards the bottom so the blurred desktop shows
-/// through, with a light-catching rim and a refracted glow along the lower
-/// edge (the "bend" where light passes through the glass).
+/// through. The system glass bends the desktop around the lower corners;
+/// a faint hairline rim catches the light.
 struct IslandSurface: View {
     let shape: NotchShape
     let glass: Bool
@@ -20,46 +20,39 @@ struct IslandSurface: View {
 
     var body: some View {
         ZStack {
-            // The system glass is mounted the whole time the island is out
-            // and only switches between invisible (`.identity`) and clear.
-            // It is sized by an animated frame, which glass follows, so it
-            // springs open, changes width between tabs and closes with the
-            // island. Inserting it late made it pop in at full size.
+            // System glass, sized by a frame. Mounted the whole time the
+            // island is out (inserting it late made it pop at full size),
+            // but only switched on once the island has settled and cut the
+            // frame before a close, so it never trails the spring.
             if present && !reduceTransparency {
-                Color.clear
-                    .glassEffect(glass ? .clear : .identity,
-                                 in: FittedNotchShape(topRadius: shape.topRadius,
-                                                      bottomRadius: shape.bottomRadius))
-                    .frame(width: shape.width + shape.topRadius * 2, height: shape.height)
+                // Frost under the glass: the clear glass bends the desktop
+                // but barely blurs it, so text behind read straight through.
+                IslandBlurPane(on: glass, cornerRadius: shape.bottomRadius)
+                    .frame(width: shape.width, height: shape.height)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .steadyGlass()
-                    // `.identity` alone still drew a grey slab whenever the
-                    // frame moved (peek in/out), and the glass trails the
-                    // spring on close: keep it hidden outside the expanded
-                    // island and drop it quickly when closing, so the black
-                    // shape is the only thing that shrinks.
-                    .opacity(glass ? 1 : 0)
-                    .animation(glass ? .easeOut(duration: 0.2) : .easeOut(duration: 0.1), value: glass)
                     .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                IslandGlassPane(on: glass, cornerRadius: shape.bottomRadius)
+                    .frame(width: shape.width, height: shape.height)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
-            // Smoke gradient, refraction and rim: mounted the whole time the
+            // Smoke gradient and rim: mounted the whole time the
             // island is out (a removed view freezes at its last size, which
-            // left a full-size ghost lingering on close). Fades in with the
-            // glass; on close it's held opaque until the black is back over
-            // it, so the top never goes see-through and shows the notch.
+            // left a full-size ghost lingering on close). Shown only while the
+            // island is settled; cut the frame before a close starts.
             if present {
                 GlassBody(shape: shape, notchFraction: notchFraction)
-                    .animation(glass ? .easeOut(duration: 0.2)
-                                     : .linear(duration: 0.01).delay(Motion.glassOutDuration)) {
+                    .animation(glass ? .easeOut(duration: 0.2) : nil) {
                         $0.opacity(glass ? 1 : 0)
                     }
             }
-            // Black sits on top and clears once the glass is coming in; on
-            // collapse it eases back while the island shrinks, so it's solid
-            // again by the time the island tucks into the notch. Only the opacity gets this curve:
-            // the shape itself keeps riding the island's spring.
+            // Black sits on top and clears once the settled glass is in; it
+            // snaps back the frame before a close, so only solid black ever
+            // morphs (translucent layers lagged the spring as a grey slab).
             shape.fill(Color.black)
-                .animation(glass ? .easeOut(duration: 0.22).delay(0.08) : Motion.glassOut) {
+                .animation(glass ? .easeOut(duration: 0.22).delay(0.08) : nil) {
                     $0.opacity(glass ? 0 : 1)
                 }
         }
@@ -75,90 +68,162 @@ private struct GlassBody: View {
     }
 
     var body: some View {
-        let n = min(max(notchFraction, 0.05), 0.6)
-        ZStack {
-            if reduceTransparency {
-                shape.fill(Color(white: 0.06))
-            } else {
-                // Solid black through the upper half (and always the notch
-                // band), then one long eased fade into clear glass at the
-                // lip. Many smoothstep stops, so there's no visible band
-                // where the black gives way.
-                shape.fill(LinearGradient(stops: Self.smoke(from: max(n, 0.42)),
-                                          startPoint: .top, endPoint: .bottom))
-                refraction
+        // The island only fills the top of the canvas, so every gradient
+        // here ends at the island's lip (`k`), not the canvas bottom: ending
+        // at the canvas left the whole island inside the solid black band.
+        GeometryReader { geo in
+            let k = min(shape.height / max(geo.size.height, 1), 1)
+            let n = min(max(notchFraction, 0.05), 0.6)
+            ZStack {
+                if reduceTransparency {
+                    shape.fill(Color(white: 0.06))
+                } else {
+                    // Solid black only through the notch band (so the island
+                    // still melts into the hardware notch), then an eased
+                    // fade to a light smoke tint, so the content sits on
+                    // glass rather than a black slab.
+                    shape.fill(LinearGradient(stops: Self.smoke(from: n + 0.04),
+                                              startPoint: .top, endPoint: Self.lip(k)))
+                }
+                rim(k: k)
             }
-            rim
         }
         .compositingGroup()
         .allowsHitTesting(false)
     }
 
-    /// Black → clear, eased: opacity 1 down to 0.06 between `start` and the
-    /// bottom edge along a smoothstep curve.
+    /// Tint left at the lip: dark enough that white text and controls stay
+    /// readable over a white window (0.02 washed out completely).
+    private static let floor: CGFloat = 0.55
+
+    private static func lip(_ k: CGFloat) -> UnitPoint { UnitPoint(x: 0.5, y: k) }
+
+    /// Black → clear: opaque down to `start`, then one long eased fade
+    /// (smootherstep, so neither end shows an edge) to nothing at the lip.
     private static func smoke(from start: CGFloat) -> [Gradient.Stop] {
-        let steps = 12
+        let steps = 16
         return [.init(color: .black, location: 0)] + (0...steps).map { i in
             let t = CGFloat(i) / CGFloat(steps)
-            let eased = t * t * (3 - 2 * t)
-            return .init(color: .black.opacity(1 - 0.94 * eased),
+            let eased = t * t * t * (t * (t * 6 - 15) + 10)
+            // Squared falloff towards the floor: the black lets go early,
+            // then holds as smoked glass rather than clearing.
+            let left = 1 - eased
+            return .init(color: .black.opacity(Self.floor + (1 - Self.floor) * left * left),
                          location: start + (1 - start) * t)
         }
     }
 
-    /// Light bent through the lower lip of the glass: a soft bright band just
-    /// inside the bottom edge, plus a faint lens bulge in the middle.
-    private var refraction: some View {
-        ZStack {
-            // Thick glass bends light into a bright band inside the lip...
-            shape.stroke(.white.opacity(0.3), lineWidth: 14)
-                .blur(radius: 8)
-                .mask(LinearGradient(stops: [
-                    .init(color: .clear, location: 0.7), .init(color: .white, location: 1),
-                ], startPoint: .top, endPoint: .bottom))
-            // ...and a crisp specular line right along the edge.
-            shape.stroke(.white.opacity(0.4), lineWidth: 2)
-                .blur(radius: 1)
-                .mask(LinearGradient(stops: [
-                    .init(color: .clear, location: 0.7), .init(color: .white, location: 1),
-                ], startPoint: .top, endPoint: .bottom))
-            Ellipse()
-                .fill(RadialGradient(colors: [.white.opacity(0.1), .clear],
-                                     center: .center, startRadius: 0, endRadius: 160))
-                .frame(height: 80)
-                .frame(maxHeight: .infinity, alignment: .bottom)
-                .offset(y: 30)
+    /// The glass edge: a crisp bright line where the slab's face meets its
+    /// side, a soft glow just inside it, and a faint shadow inside that, so
+    /// the edge reads as a thickness. Brighter towards the bottom, where the
+    /// glass faces the light; nothing up in the notch band.
+    private func rim(k: CGFloat) -> some View {
+        let fade = { (top: Double, bottom: Double) in
+            LinearGradient(stops: [
+                .init(color: .white.opacity(top), location: 0),
+                .init(color: .white.opacity(top), location: 0.3),
+                .init(color: .white.opacity(bottom), location: 1),
+            ], startPoint: .top, endPoint: Self.lip(k))
+        }
+        return ZStack {
+            shape.stroke(Color.black.opacity(0.18), lineWidth: 14)
+                .blur(radius: 4)
+                .mask(fade(0, 1))
+            Group {
+                shape.stroke(fade(0, 0.14), lineWidth: 8).blur(radius: 3)
+                shape.stroke(fade(0, 0.55), lineWidth: 2.5)
+            }
+            .blendMode(.plusLighter)
         }
         .clipShape(shape)
-        .blendMode(.plusLighter)
-    }
-
-    /// Hairline rim, brighter towards the bottom where the glass faces the light.
-    private var rim: some View {
-        shape.stroke(LinearGradient(stops: [
-            .init(color: .white.opacity(0), location: 0),
-            .init(color: .white.opacity(0), location: 0.35),
-            .init(color: .white.opacity(0.45), location: 1),
-        ], startPoint: .top, endPoint: .bottom), lineWidth: 1)
-        .clipShape(shape)
-        .blendMode(.plusLighter)
     }
 }
 
-/// The notch outline filling its rect (body width = rect minus the flares).
-private struct FittedNotchShape: Shape {
-    var topRadius: CGFloat
-    var bottomRadius: CGFloat
+/// AppKit Liquid Glass behind the island. SwiftUI's glass only samples the
+/// window's own content, which is empty behind the island, so it rendered
+/// black; this view samples the desktop behind the panel. No ancestor mask
+/// (a masked parent kills the backdrop): the rounded rect sits inside the
+/// island body, and its rounded top corners hide under the black notch band.
+/// Kept mounted and warm; only the wrapper's alpha changes.
+private struct IslandGlassPane: NSViewRepresentable {
+    static let strength: CGFloat = 0.26
+    let on: Bool
+    let cornerRadius: CGFloat
 
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(topRadius, bottomRadius) }
-        set { topRadius = newValue.first; bottomRadius = newValue.second }
+    func makeNSView(context: Context) -> NSView {
+        let wrap = NSView()
+        wrap.wantsLayer = true
+        wrap.alphaValue = 0
+        // One slab: stacking two doubles the frost, not the bend.
+        let g = NSGlassEffectView()
+        g.style = .clear
+        g.cornerRadius = cornerRadius
+        g.autoresizingMask = [.width, .height]
+        g.frame = wrap.bounds
+        wrap.addSubview(g)
+        return wrap
     }
 
-    func path(in rect: CGRect) -> Path {
-        NotchShape(IslandMetrics(width: rect.width - topRadius * 2, height: rect.height,
-                                 topRadius: topRadius, bottomRadius: bottomRadius))
-            .path(in: rect)
+    func updateNSView(_ wrap: NSView, context: Context) {
+        for case let g as NSGlassEffectView in wrap.subviews where g.cornerRadius != cornerRadius {
+            g.cornerRadius = cornerRadius
+        }
+        // Full strength: anything less mixes the unbent desktop back in,
+        // which reads as a reflection rather than refraction.
+        let target: CGFloat = on ? Self.strength : 0
+        guard wrap.alphaValue != target else { return }
+        if on {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.2
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                wrap.animator().alphaValue = Self.strength
+            }
+        } else {
+            // Cut instantly before a close: nothing translucent rides the morph.
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            wrap.alphaValue = 0
+            CATransaction.commit()
+        }
+    }
+}
+
+/// A behind-window blur of the desktop, the same frame and on/off timing
+/// as the glass pane. Rounded on its own layer (no masked ancestor).
+private struct IslandBlurPane: NSViewRepresentable {
+    /// How much of the frost shows: below 1 lets some of the sharp desktop
+    /// through, so the blur reads lighter.
+    static let strength: CGFloat = 0.75
+    let on: Bool
+    let cornerRadius: CGFloat
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = .hudWindow
+        v.blendingMode = .behindWindow
+        v.state = .active
+        v.wantsLayer = true
+        v.layer?.cornerRadius = cornerRadius
+        v.layer?.cornerCurve = .continuous
+        v.layer?.masksToBounds = true
+        v.alphaValue = 0
+        return v
+    }
+
+    func updateNSView(_ v: NSVisualEffectView, context: Context) {
+        if v.layer?.cornerRadius != cornerRadius { v.layer?.cornerRadius = cornerRadius }
+        let target: CGFloat = on ? Self.strength : 0
+        guard v.alphaValue != target else { return }
+        if on {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.2
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                v.animator().alphaValue = Self.strength
+            }
+        } else {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            v.alphaValue = 0
+            CATransaction.commit()
+        }
     }
 }
 
@@ -172,41 +237,4 @@ struct BehindWindowBlur: NSViewRepresentable {
         return v
     }
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
-}
-
-/// Drop shadow under the island in every state but idle (where it must melt
-/// into the hardware notch). Lifts the island off the menu bar and windows. Drawn from the island's own
-/// animated shape so it grows and shrinks with the spring, and cut out where
-/// the island is, so it never shows through the translucent glass.
-struct IslandShadow: View {
-    let shape: NotchShape
-    let state: IslandState
-    let enabled: Bool
-
-    /// Bigger surfaces cast deeper shadows: a tight one for the slim
-    /// compact wings, a deep one for the expanded island.
-    private var style: (opacity: Double, radius: CGFloat, y: CGFloat) {
-        switch state {
-        case .idle: (0, 6, 2)
-        case .compact: (0.35, 6, 2)
-        case .peek: (0.4, 14, 6)
-        case .drop, .expanded: (0.5, 22, 10)
-        }
-    }
-
-    private var visible: Bool { enabled && state != .idle }
-
-    var body: some View {
-        let s = style
-        shape.fill(Color.black)
-            .shadow(color: .black.opacity(s.opacity), radius: s.radius, x: 0, y: s.y)
-            .mask(
-                Rectangle().padding(-80)
-                    .overlay(shape.fill(Color.black).blendMode(.destinationOut))
-                    .compositingGroup()
-            )
-            .opacity(visible ? 1 : 0)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
 }

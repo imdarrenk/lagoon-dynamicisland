@@ -62,7 +62,8 @@ struct DownloadCompactView: View {
 
     var body: some View {
         let done = service.items.isEmpty && service.completed != nil
-        WingsView(layout: layout, wide: done) {
+        // A size ("1018 MB") needs the wide wings; a percentage fits the normal ones.
+        WingsView(layout: layout, wide: done || service.aggregateFraction == nil) {
             DownloadRing(fraction: service.aggregateFraction, size: 18, done: done)
         } trailing: {
             Group {

@@ -13,6 +13,8 @@ enum ActivityID: String, Hashable, CaseIterable {
     case batteryWing
     /// Bluetooth device connected / disconnected.
     case device
+    /// External drive (USB, SD card) attached, ejected or pulled out.
+    case drive
     /// Meeting-soon heads-up.
     case calendar
     /// Coding agents (Claude Code) working, waiting or just finished.

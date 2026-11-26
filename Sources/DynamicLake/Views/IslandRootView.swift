@@ -16,19 +16,14 @@ struct IslandRootView: View {
         let breathe = controller.breatheScale
 
         ZStack(alignment: .top) {
-            IslandShadow(shape: shape, state: controller.state, enabled: prefs.backdropBlur)
-                .animation(Motion.expand, value: controller.state)
-                .scaleEffect(x: controller.squish.width * breathe, y: controller.squish.height * breathe,
-                             anchor: .top)
-
             ZStack(alignment: .top) {
                 // The mirror covers the whole island, so it sits on plain
                 // black: glass behind it only showed through as grey while
                 // the camera faded out on close.
-                IslandSurface(shape: shape, glass: controller.state == .expanded && controller.bodyGlass
-                                  && controller.selectedTab != .mirror,
+                IslandSurface(shape: shape, glass: IslandController.glassy(controller.state) && controller.surfaceGlass
+                                  && !(controller.state == .expanded && controller.selectedTab == .mirror),
                               present: controller.state != .idle,
-                              notchFraction: layout.notch.height / layout.expanded.height)
+                              notchFraction: layout.notch.height / max(controller.targetMetrics.height, 1))
 
                 ZStack(alignment: .top) {
                     content(layout: layout)
@@ -45,6 +40,9 @@ struct IslandRootView: View {
                 if controller.state == .drop, modules.drop.phase != .saved { return }
                 controller.handleTap()
             }
+            // Press and hold a closed event heads-up to peek at it.
+            .gesture(LongPressGesture(minimumDuration: 0.35).onEnded { _ in controller.holdPeek() },
+                     including: controller.state == .compact ? .all : .subviews)
             .scaleEffect(x: controller.squish.width * breathe, y: controller.squish.height * breathe,
                          anchor: .top)
 

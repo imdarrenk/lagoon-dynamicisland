@@ -20,6 +20,8 @@ struct ActivityCompactView: View {
             BatteryWingView(battery: modules.battery, layout: layout)
         case .device:
             DeviceCompactView(bluetooth: modules.bluetooth, layout: layout)
+        case .drive:
+            DriveCompactView(service: modules.drives, layout: layout)
         case .calendar:
             CalendarCompactView(service: modules.calendar, layout: layout)
         case .download:
@@ -89,6 +91,8 @@ struct ActivityPeekView: View {
             BatteryPeekView(battery: modules.battery, layout: layout)
         case .device:
             DevicePeekView(bluetooth: modules.bluetooth, layout: layout)
+        case .drive:
+            DrivePeekView(service: modules.drives, layout: layout)
         case .calendar:
             CalendarPeekView(service: modules.calendar, layout: layout)
         case .download:
@@ -115,7 +119,7 @@ struct ActivityBubbleContent: View {
             NowPlayingBubbleView(service: modules.nowPlaying, size: size)
         case .device:
             DeviceBubbleView(bluetooth: modules.bluetooth, size: size)
-        case .hud, .battery, .batteryWing, .unlock:
+        case .hud, .battery, .batteryWing, .unlock, .drive:
             // Transient / ambient: never a secondary, but stay exhaustive.
             Image(systemName: "bolt.fill")
                 .font(.system(size: size * 0.42, weight: .semibold))

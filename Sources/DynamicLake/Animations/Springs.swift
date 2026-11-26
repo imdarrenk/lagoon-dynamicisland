@@ -19,18 +19,21 @@ enum Motion {
     /// Reduce Motion replacement: a short critically damped fade (no morph bounce).
     static var crossFade: Animation { .smooth(duration: 0.18) }
 
-    /// Expand / collapse of the island shape.
-    static var expand: Animation { spring(0.42, 0.78) }
+    /// Expand / collapse of the island shape. Underdamped so the island
+    /// carries its momentum a little past the target and settles back,
+    /// like something with weight; springs keep velocity when retargeted.
+    static var expand: Animation { spring(0.44, 0.72) }
     /// Artwork and visualiser settle to this size while media is paused.
     static let pausedScale: CGFloat = 0.86
     /// How long a width / height spring takes to come to rest closely enough
     /// for Liquid Glass (which jumps straight to the final shape) to appear.
     static let glassSettle: Double = 0.45
-    /// Shrinking back towards the notch: critically damped, never undershoots.
     /// The island's glass handing back to black as it closes.
     static let glassOutDuration: Double = 0.26
     static var glassOut: Animation { .easeInOut(duration: glassOutDuration) }
-    static var collapse: Animation { spring(0.38, 1.0) }
+    /// Shrinking back towards the notch: a touch of rebound as it lands.
+    /// Any undershoot is clamped by the notch floor, so it never shows a gap.
+    static var collapse: Animation { spring(0.4, 0.86) }
     /// Compact wings sliding out of the notch.
     static var wings: Animation { spring(0.35, 0.82) }
     /// Bouncy alerts (charging, AirPods).

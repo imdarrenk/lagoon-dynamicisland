@@ -190,10 +190,10 @@ final class DownloadsService: ObservableObject {
                 RunLoop.main.add(t, forMode: .common)
                 sampler = t
                 // A new download: a short peek with its name.
-                controller.register(Activity(id: .download, priority: .download))
+                controller.register(Activity(id: .download, priority: .download, wideWings: aggregateFraction == nil))
                 controller.peek(.download, duration: 2.6)
             }
-            controller.register(Activity(id: .download, priority: .download))
+            controller.register(Activity(id: .download, priority: .download, wideWings: aggregateFraction == nil))
         }
     }
 

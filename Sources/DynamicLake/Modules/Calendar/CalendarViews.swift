@@ -23,6 +23,22 @@ struct CalendarTabView: View {
     @ObservedObject var service: CalendarService
 
     var body: some View {
+        ZStack(alignment: .topLeading) {
+            if service.eventFocus, let e = service.upcoming {
+                EventDetailView(event: e, service: service)
+                    .transition(.opacity.combined(with: .offset(y: 6)))
+            } else {
+                overview
+                    .transition(.opacity.combined(with: .offset(y: -6)))
+            }
+        }
+        .animation(Motion.small, value: service.eventFocus && service.upcoming != nil)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onAppear { service.requestAccessIfNeeded() }
+        .onDisappear { service.endComposing() }
+    }
+
+    private var overview: some View {
         HStack(alignment: .top, spacing: 18) {
             ZStack(alignment: .topLeading) {
                 if service.composing {
@@ -38,8 +54,158 @@ struct CalendarTabView: View {
         }
         .animation(Motion.small, value: service.composing)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onAppear { service.requestAccessIfNeeded() }
-        .onDisappear { service.endComposing() }
+    }
+}
+
+/// One event in full, shown when the island is opened from its heads-up:
+/// name, time with how far along it is, place, notes, and Join.
+private struct EventDetailView: View {
+    let event: CalendarEvent
+    @ObservedObject var service: CalendarService
+
+    var body: some View {
+        let e = event
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Circle().fill(e.tint).frame(width: 7, height: 7)
+                Text(e.calendarTitle.isEmpty ? "Event" : e.calendarTitle)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                status
+            }
+            Text(e.title)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .padding(.top, 5)
+            HStack(spacing: 10) {
+                row("clock", "\(e.start.formatted(date: .omitted, time: .shortened)) – \(e.end.formatted(date: .omitted, time: .shortened))")
+                    .fixedSize()
+                progress
+            }
+            .padding(.top, 5)
+            if let place {
+                Button { openInMaps(place) } label: { row("mappin.and.ellipse", place) }
+                    .buttonStyle(IslandButtonStyle())
+                    .help("Show in Maps")
+                    .padding(.top, 3)
+            }
+            if let notes = e.notes, !notes.isEmpty {
+                row("text.alignleft", notes.replacingOccurrences(of: "\n", with: " "))
+                    .padding(.top, 3)
+            }
+            Spacer(minLength: 6)
+            HStack(spacing: 8) {
+                Button { service.eventFocus = false } label: {
+                    Label("All Events", systemImage: "calendar")
+                        .modifier(PillLabel())
+                }
+                .buttonStyle(IslandButtonStyle())
+                .help("Show the day and month")
+                Button { service.open(e) } label: {
+                    Label("Open in Calendar", systemImage: "arrow.up.forward.app")
+                        .modifier(PillLabel())
+                }
+                .buttonStyle(IslandButtonStyle())
+                Spacer(minLength: 0)
+                if let url = e.meetingURL {
+                    Button {
+                        Haptics.tap()
+                        NSWorkspace.shared.open(url)
+                    } label: {
+                        Label("Join", systemImage: "video.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .frame(height: 26)
+                            .background(Capsule().fill(Color.green.opacity(0.85)))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(IslandButtonStyle())
+                    .help("Join on \(url.host ?? "the web")")
+                    .accessibilityLabel("Join meeting")
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// A bare meeting link as the location is what Join is for.
+    private var place: String? {
+        guard let l = event.location?.trimmingCharacters(in: .whitespacesAndNewlines), !l.isEmpty,
+              !(event.meetingURL != nil && l.contains("://")) else { return nil }
+        return l
+    }
+
+    /// "Now" or the countdown, in the event's colour.
+    private var status: some View {
+        StartCountdown(start: event.start, size: 11)
+            .foregroundStyle(event.textTint)
+            .padding(.horizontal, 8)
+            .frame(height: 20)
+            .background(Capsule().fill(event.tint.opacity(0.22)))
+            .fixedSize()
+    }
+
+    /// How far through the event we are, and how long is left. Ticks once
+    /// a minute; before it starts, just its length.
+    private var progress: some View {
+        TimelineView(.everyMinute) { ctx in
+            let now = ctx.date
+            let total = max(event.end.timeIntervalSince(event.start), 1)
+            let done = min(max(now.timeIntervalSince(event.start) / total, 0), 1)
+            HStack(spacing: 8) {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.white.opacity(0.14))
+                        Capsule().fill(event.tint).frame(width: max(4, geo.size.width * done))
+                    }
+                }
+                .frame(height: 4)
+                Text(now < event.start ? Self.span(total) : "\(Self.span(event.end.timeIntervalSince(now))) left")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.55))
+                    .fixedSize()
+            }
+        }
+    }
+
+    private static func span(_ t: TimeInterval) -> String {
+        let m = max(Int((t / 60).rounded(.up)), 0)
+        return m < 60 ? "\(m) min" : m % 60 == 0 ? "\(m / 60) hr" : "\(m / 60) hr \(m % 60) min"
+    }
+
+    private func row(_ symbol: String, _ text: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.45))
+                .frame(width: 14)
+            Text(text)
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.8))
+                .lineLimit(1)
+        }
+    }
+
+    private func openInMaps(_ place: String) {
+        var c = URLComponents(string: "maps://")
+        c?.queryItems = [URLQueryItem(name: "q", value: place)]
+        if let url = c?.url { NSWorkspace.shared.open(url) }
+    }
+}
+
+private struct PillLabel: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.85))
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background { GlassCapsule(tint: .white.opacity(0.1), rim: 0.3) }
+            .contentShape(Capsule())
     }
 }
 

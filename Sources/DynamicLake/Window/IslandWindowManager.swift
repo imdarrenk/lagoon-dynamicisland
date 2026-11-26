@@ -213,6 +213,15 @@ final class IslandWindowManager {
         // Swipe up on the hovered island (alert in the wings, its peek, or
         // the switcher) dismisses the activity. Deltas follow the natural-
         // scrolling setting; flip them back to finger direction.
+        // Open on one activity in full (the event view): swipe up tucks it
+        // away; the island's other tabs keep vertical swipes for scrolling.
+        if controller.state == .expanded, let f = controller.expandedFocus, controller.selectedTab == f.tab,
+           abs(swipeDY) > 40, abs(swipeDY) > abs(swipeDX) * 1.5 {
+            swipeDone = true
+            let fingersUp = event.isDirectionInvertedFromDevice ? swipeDY < 0 : swipeDY > 0
+            if fingersUp { controller.dismissExpanded() }
+            return
+        }
         if controller.state != .expanded, abs(swipeDY) > 30, abs(swipeDY) > abs(swipeDX) * 1.5 {
             swipeDone = true
             let fingersUp = event.isDirectionInvertedFromDevice ? swipeDY < 0 : swipeDY > 0
@@ -345,15 +354,29 @@ final class IslandWindowManager {
             let local = CGPoint(x: p.x - panel.frame.minX, y: panel.frame.maxY - p.y)
             let pill = controller.layout.tabBarRect(canvasWidth: panel.frame.width,
                                                     islandHeight: controller.expandedHeight)
-            if pill.insetBy(dx: -6, dy: -8).contains(local) { return true }
+            if pill.insetBy(dx: -6, dy: -8).contains(local) { controller.releaseClickHold(); return true }
+            // Clicked a tab and the island shrank: the old pill spot counts too.
+            if let held = controller.clickHoldMetrics {
+                let old = controller.layout.tabBarRect(canvasWidth: panel.frame.width, islandHeight: held.height)
+                if old.union(pill).insetBy(dx: -6, dy: -8).contains(local) { return true }
+            }
         }
-        return HitTestMask.contains(
+        let onShape = HitTestMask.contains(
             NSEvent.mouseLocation,
             panelFrame: panel.frame,
             metrics: controller.targetMetrics,
             padding: expanded ? 4 : 10,
             bottomPadding: expanded ? 6 : 8
         )
+        // A clicked tab shrank the island: the old area still counts until
+        // the pointer is back on the island itself.
+        guard let held = controller.clickHoldMetrics else { return onShape }
+        if onShape || controller.state != .expanded {
+            controller.releaseClickHold()
+            return onShape
+        }
+        return HitTestMask.contains(NSEvent.mouseLocation, panelFrame: panel.frame,
+                                    metrics: held, padding: 4, bottomPadding: 6)
     }
 
     private func pointerMoved() {

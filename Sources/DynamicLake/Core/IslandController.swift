@@ -18,7 +18,7 @@ enum IslandState: Int, Comparable {
 }
 
 enum IslandTab: String, CaseIterable, Identifiable {
-    case mirror, nowPlaying, shelf, calendar
+    case mirror, nowPlaying, shelf, calendar, drives, agents
     var id: String { rawValue }
 
     var symbol: String {
@@ -27,6 +27,8 @@ enum IslandTab: String, CaseIterable, Identifiable {
         case .nowPlaying: "music.note"
         case .shelf: "tray.full"
         case .calendar: "calendar"
+        case .drives: "externaldrive"
+        case .agents: "asterisk"
         }
     }
 
@@ -36,6 +38,8 @@ enum IslandTab: String, CaseIterable, Identifiable {
         case .nowPlaying: "Now Playing"
         case .shelf: "Shelf"
         case .calendar: "Calendar"
+        case .drives: "Drives"
+        case .agents: "Claude Code"
         }
     }
 }
@@ -121,10 +125,15 @@ struct IslandLayout: Equatable {
     /// Agent peek: a header plus up to three recent steps.
     var peekAgent: IslandMetrics {
         var m = peek
-        m.width = max(notch.width + 260, 460)
-        m.height = notch.height + 112
+        m.width = max(notch.width + 290, 490)
+        // Header (28) between 12 above and 22 below, plus 20 per step line.
+        let rows = CGFloat(min(agentRows, 3))
+        m.height = notch.height + 62 + (rows > 0 ? 8 + rows * 20 - 5 : 0)
         return m
     }
+
+    /// Step lines the agent peek shows (0–3); it grows with them.
+    var agentRows = 0
 
     var expanded: IslandMetrics {
         IslandMetrics(width: max(notch.width + 348, 548), height: notch.height + 172,
@@ -162,8 +171,44 @@ struct IslandLayout: Equatable {
     var nowPlayingSideInset: CGFloat { 0 }
     var expandedContentTop: CGFloat { notch.height + 6 }
 
+    /// Expanded on the Claude Code tab: as tall as the focus session's
+    /// steps (up to 4) or the list of other sessions, whichever is taller.
+    var expandedAgent: IslandMetrics {
+        // Nothing running: just the empty message, at Calendar's size.
+        guard agentActive else { return expandedCalendar }
+        var m = expanded
+        let steps = CGFloat(agentRows)
+        let detail = 32 + (steps > 0 ? 8 + steps * 20 - 5 : 0)
+        let others = CGFloat(agentOthers)
+        let list = others > 0 ? others * 33 + (others - 1) * 6 : 0
+        // No focus session means the empty message, even when idle sessions
+        // exist (they only show beside a focus session).
+        let content = agentActive ? max(detail, list) : 80
+        // Content starts under the notch band; below it, the same bottom
+        // margin the other tabs get, plus breathing room above the curve.
+        m.height = min(expandedContentTop + content + expandedBottomInset + 10, expanded.height)
+        return m
+    }
+    var agentOthers = 0
+
+    /// Expanded on the Drives tab: as tall as its cards (measured), up to
+    /// the usual height, past which the list scrolls.
+    var expandedDrives: IslandMetrics {
+        var m = expanded
+        let content = drivesContent > 0 ? drivesContent : 80
+        m.height = min((expandedContentTop + content + expandedBottomInset + 10).rounded(), expanded.height)
+        return m
+    }
+    var drivesContent: CGFloat = 0
+    /// A session to show (otherwise the tab shows its empty state).
+    var agentActive = false
+
     /// Glass tab pill floating under the expanded island.
-    var tabBarSize: CGSize { CGSize(width: CGFloat(IslandTab.allCases.count) * 46 + 12, height: 36) }
+    var tabBarSize: CGSize { CGSize(width: CGFloat(tabs.count) * 48 + 8, height: 42) }
+
+    /// Tabs in the pill: Drives only while a drive is attached.
+    var tabs: [IslandTab] { IslandTab.allCases.filter { $0 != .drives || showDrives } }
+    var showDrives = false
     var tabBarGap: CGFloat { 10 }
 
     /// The tab pill's frame in canvas coordinates (top-left origin).
@@ -287,12 +332,15 @@ final class IslandController: ObservableObject {
     /// A close waiting one frame for the glass to step aside.
     private var pendingClose: Task<Void, Never>?
 
+    /// States whose body turns to glass once settled: open, and peeking.
+    static func glassy(_ s: IslandState) -> Bool { s == .expanded || s == .peek }
+
     private func holdGlassUntilSettled(delay: Double = Motion.glassSettle) {
         glassTask?.cancel()
         glassReady = false
-        guard state == .expanded else { surfaceGlass = false; bodyGlass = false; tabGlass = false; return }
+        guard Self.glassy(state) else { surfaceGlass = false; bodyGlass = false; tabGlass = false; return }
         glassTask = after(delay) { [weak self] in
-            guard let self, self.state == .expanded else { return }
+            guard let self, Self.glassy(self.state) else { return }
             self.glassReady = true
             self.surfaceGlass = true
         }
@@ -360,6 +408,40 @@ final class IslandController: ObservableObject {
         return min(IslandLayout.mirrorScales.upperBound, max(IslandLayout.mirrorScales.lowerBound, s))
     }
 
+    /// A drive was attached or the last one removed: the Drives tab
+    /// comes and goes with it.
+    func setDrivesTab(_ on: Bool) {
+        guard on != layout.showDrives else { return }
+        objectWillChange.send()
+        layout.showDrives = on
+        if !on, selectedTab == .drives { withAnimation(Motion.small) { selectedTab = .nowPlaying } }
+    }
+
+    /// The agent's step count changed: a peeking agent springs to fit.
+    /// The Drives tab measured its cards: fit the island to them.
+    func setDrivesContent(_ h: CGFloat) {
+        let h = h.rounded()
+        guard abs(h - layout.drivesContent) >= 1 else { return }
+        objectWillChange.send()
+        layout.drivesContent = h
+        guard state == .expanded, selectedTab == .drives else { return }
+        cancelMorph()
+        withAnimation(Motion.wings) { shape = targetMetrics }
+    }
+
+    func setAgentRows(_ n: Int, others: Int = 0, active: Bool = true) {
+        let n = min(max(n, 0), 4), o = min(max(others, 0), 4)
+        guard n != layout.agentRows || o != layout.agentOthers || active != layout.agentActive else { return }
+        objectWillChange.send()
+        layout.agentRows = n
+        layout.agentOthers = o
+        layout.agentActive = active
+        guard state == .peek && peekActivity == .agent || state == .expanded && selectedTab == .agents
+        else { return }
+        cancelMorph()
+        withAnimation(Motion.wings) { shape = targetMetrics }
+    }
+
     /// Mirror Size changed in Settings: an open mirror springs to it.
     func applyMirrorSize() {
         let s = Self.mirrorScale
@@ -380,11 +462,13 @@ final class IslandController: ObservableObject {
         let base: IslandMetrics
         if state == .compact, primary?.id == .hud { base = layout.compactHUD }
         else if state == .compact, primary?.wideWings == true { base = layout.compactWide }
-        else if state == .peek, peekActivity == .device { base = layout.peekDevice }
+        else if state == .peek, peekActivity == .device || peekActivity == .drive { base = layout.peekDevice }
         else if state == .peek, peekActivity == .agent { base = layout.peekAgent }
         else if state == .expanded, selectedTab == .mirror { base = layout.expandedMirror }
         else if state == .expanded, selectedTab == .nowPlaying { base = layout.expandedMusic }
         else if state == .expanded, selectedTab == .calendar { base = layout.expandedCalendar }
+        else if state == .expanded, selectedTab == .agents { base = layout.expandedAgent }
+        else if state == .expanded, selectedTab == .drives { base = layout.expandedDrives }
         else { base = layout.metrics(for: state) }
         if state == .compact, dismissing { return layout.idle }
         // Hovering the empty notch: it grows a little (blank), a hint that
@@ -477,7 +561,7 @@ final class IslandController: ObservableObject {
     /// Charging and device alerts: hovering opens their own peek rather
     /// than the switcher or the expanded (music) island.
     private func hoverPeekID(_ a: Activity?) -> ActivityID? {
-        guard let id = a?.id, id == .battery || id == .device || id == .agent else { return nil }
+        guard let id = a?.id, id == .battery || id == .device else { return nil }
         return id
     }
 
@@ -608,17 +692,31 @@ final class IslandController: ObservableObject {
         // The camera never turns on by itself: opening the island again
         // goes back to Now Playing rather than straight into the mirror.
         if selectedTab == .mirror { selectedTab = .nowPlaying }
+        // Opening from a peek lands on that peek's tab (hovering the Claude
+        // Code peek opens the Claude Code tab), else on the main activity's.
+        var peekTab: IslandTab?
+        if state == .peek {
+            switch peekActivity {
+            case .agent: peekTab = .agents
+            case .drive: peekTab = .drives
+            case .calendar: peekTab = .calendar
+            default: break
+            }
+        }
+        let source: ActivityID? = state == .drop ? nil : state == .peek ? peekActivity : primary?.id
         if state == .drop {
             selectedTab = .shelf
-        } else if let tab = primary.flatMap(Self.tab(for:)) {
+        } else if let tab = peekTab ?? primary.flatMap(Self.tab(for:)) {
             selectedTab = tab
         }
+        expandObservers.forEach { $0(source) }
         go(to: .expanded)
         Haptics.heavy()
     }
 
     func collapse() {
         collapseTask?.cancel()
+        clickHoldMetrics = nil
         guard state >= .peek else { return }
         holds.removeAll()
         go(to: restingState)
@@ -662,17 +760,72 @@ final class IslandController: ObservableObject {
     func toggleExpanded() { state == .expanded ? collapse() : expand() }
 
     func handleTap() {
+        // Something swiped away (an event, music) waits in the notch: a
+        // click on the notch brings it back out instead of opening.
+        if state < .peek, hasMinimized, !dismissing {
+            restoreMinimized()
+            return
+        }
         if state != .expanded { expand() }
     }
 
-    func selectTab(_ tab: IslandTab) {
+    /// Press and hold on a closed event heads-up: peek at the event (name,
+    /// time, place) without opening the island.
+    func holdPeek() {
+        guard state == .compact, !screenLocked, primary?.id == .calendar else { return }
+        hoverPeekTask?.cancel()
+        peek(.calendar, duration: 4)
+        Haptics.tap()
+    }
+
+    /// Told which activity the island was opened from (nil: none), so a
+    /// tab can open on that activity's own detail.
+    var expandObservers: [(ActivityID?) -> Void] = []
+
+    /// The open island is showing one activity in full (the event view)
+    /// on this tab. A two-finger swipe up tucks that activity into the notch.
+    var expandedFocus: (tab: IslandTab, id: ActivityID)?
+
+    /// Swipe up on the open island while it shows one activity: the island
+    /// closes and the activity is tucked away (still live) until a swipe
+    /// down on the notch brings it back through its peek.
+    func dismissExpanded() {
+        guard state == .expanded, !dismissing, let f = expandedFocus, selectedTab == f.tab,
+              activities[f.id] != nil else { return }
+        islandLog.info("tuck \(f.id.rawValue, privacy: .public) from expanded")
+        Haptics.tap()
+        hoverPeekTask?.cancel(); hoverPeekTask = nil
+        idleExpandTask?.cancel(); idleExpandTask = nil
+        peekBlockedUntilLeave = true
+        minimized.insert(f.id)
+        reevaluate()
+        collapse()
+    }
+
+    /// A clicked tab can shrink the island out from under the pointer.
+    /// Until the pointer is on the new shape, the area the island covered
+    /// before the click still counts as the island, so the shrink alone
+    /// never closes it; moving away does. Swipes don't set this.
+    private(set) var clickHoldMetrics: IslandMetrics?
+
+    func releaseClickHold() { clickHoldMetrics = nil }
+
+    func selectTab(_ tab: IslandTab, byClick: Bool = false) {
         guard tab != selectedTab else { return }
+        if byClick {
+            var m = clickHoldMetrics ?? targetMetrics
+            m.width = max(m.width, targetMetrics.width)
+            m.height = max(m.height, targetMetrics.height)
+            clickHoldMetrics = m
+        } else {
+            clickHoldMetrics = nil
+        }
         withAnimation(Motion.small) { selectedTab = tab }
     }
 
     /// Two-finger swipe: the next/previous tab, stopping at the ends.
     func stepTab(by delta: Int) {
-        let all = IslandTab.allCases
+        let all = layout.tabs
         guard state == .expanded, let i = all.firstIndex(of: selectedTab) else { return }
         let j = i + delta
         guard all.indices.contains(j) else { return }
@@ -799,6 +952,20 @@ final class IslandController: ObservableObject {
     private func armSwitcher(autoExpand: Bool = true) {
         guard pointerInside, isHovering, state == .compact, !switcherOpen, !dismissing,
               !peekBlockedUntilLeave, canPeek(primary) else { return }
+        // Claude Code: resting on it opens the island on its tab (after the
+        // same short hold, so a hover-and-swipe-up can still dismiss it).
+        if primary?.id == .agent {
+            hoverPeekTask?.cancel()
+            hoverPeekTask = after(prefs.peekDelay) { [weak self] in
+                guard let self else { return }
+                self.hoverPeekTask = nil
+                guard self.pointerInside, self.state == .compact, !self.dismissing,
+                      self.primary?.id == .agent else { return }
+                self.selectedTab = .agents
+                self.expand()
+            }
+            return
+        }
         if let id = hoverPeekID(primary) {
             hoverPeekTask?.cancel()
             hoverPeekTask = after(prefs.peekDelay) { [weak self] in
@@ -849,7 +1016,9 @@ final class IslandController: ObservableObject {
         case .nowPlaying: .nowPlaying
         case .calendar: .calendar
         case .shelf: .shelf
-        case .demoAlert, .hud, .battery, .batteryWing, .device, .download, .agent, .unlock: nil
+        case .agent: .agents
+        case .drive: .drives
+        case .demoAlert, .hud, .battery, .batteryWing, .device, .download, .unlock: nil
         }
     }
 
@@ -874,7 +1043,7 @@ final class IslandController: ObservableObject {
                 if self.state == .compact, self.canPeek(self.primary) {
                     self.armSwitcher()
                 } else if self.state == .peek,
-                          [.battery, .device, .hud, .agent].contains(self.peekActivity) {
+                          [.battery, .device, .hud].contains(self.peekActivity) {
                     // Hovering a charging / device / volume peek holds it
                     // (the volume one turns into a slider) instead of
                     // expanding to the music.
@@ -975,7 +1144,7 @@ final class IslandController: ObservableObject {
         // was and blurred, and live glass (or the camera) inside that blur
         // renders as a flat grey slab. Swap the glass for its stand-ins
         // first, and start the close on the next frame.
-        if state == .expanded, glassReady || surfaceGlass || tabGlass {
+        if Self.glassy(state), glassReady || surfaceGlass || tabGlass {
             if surfaceGlass { willDropSurfaceGlass?() }
             glassTask?.cancel()
             glassReady = false
@@ -989,7 +1158,7 @@ final class IslandController: ObservableObject {
         }
         // The body glass is frame-sized, so it shrinks with the island
         // while the black eases back in over it (no hard cut to black).
-        if state == .expanded {
+        if Self.glassy(state) {
             glassTask?.cancel()
             glassReady = false
             surfaceGlass = false

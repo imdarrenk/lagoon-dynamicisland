@@ -148,12 +148,13 @@ final class AgentService: ObservableObject {
             defer { try? FileManager.default.removeItem(at: url) }
             guard let data = try? Data(contentsOf: url),
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
-            handle(json)
+            let written = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+            handle(json, at: written ?? Date())
         }
         publish()
     }
 
-    func handle(_ e: [String: Any]) {
+    func handle(_ e: [String: Any], at now: Date = Date()) {
         guard let event = e["hook_event_name"] as? String,
               let id = e["session_id"] as? String else { return }
         let cwd = e["cwd"] as? String ?? ""
@@ -173,7 +174,7 @@ final class AgentService: ObservableObject {
         case "UserPromptSubmit":
             s.phase = .working
             s.steps = []
-            s.turnStart = Date()
+            s.turnStart = now
             s.turnEnd = nil
             s.prompt = (e["prompt"] as? String).map(Self.oneLine)
             doneTasks[id]?.cancel()
@@ -181,7 +182,10 @@ final class AgentService: ObservableObject {
             let tool = e["tool_name"] as? String ?? "Tool"
             let input = e["tool_input"] as? [String: Any] ?? [:]
             let stepID = e["tool_use_id"] as? String ?? UUID().uuidString
-            if !s.isLive { s.turnStart = Date(); s.steps = [] }
+            if !s.isLive {
+                s.turnStart = (e["transcript_path"] as? String).flatMap(Self.lastPromptTime) ?? now
+                s.steps = []
+            }
             s.phase = .working
             s.steps.append(AgentStep(id: stepID, tool: Self.toolName(tool), detail: Self.detail(tool, input)))
             if s.steps.count > 30 { s.steps.removeFirst(s.steps.count - 30) }
@@ -205,7 +209,7 @@ final class AgentService: ObservableObject {
         case "Stop":
             guard s.phase != .idle else { break }
             s.phase = .done
-            s.turnEnd = Date()
+            s.turnEnd = now
             for i in s.steps.indices { s.steps[i].done = true }
             store[id] = s
             scheduleIdle(id)
@@ -248,6 +252,9 @@ final class AgentService: ObservableObject {
     private func publish() {
         let list = store.values.sorted { $0.turnStart < $1.turnStart }
         if list != sessions { sessions = list }
+        controller.setAgentRows(focus?.steps.count ?? 0,
+                                others: sessions.filter { $0.id != focus?.id }.count,
+                                active: focus != nil)
         if let f = focus {
             islandLog.debug("agent \(String(describing: f.phase), privacy: .public) steps=\(f.steps.count) live=\(self.liveCount)")
         }
@@ -317,6 +324,31 @@ final class AgentService: ObservableObject {
 
     /// The script Claude Code runs for each hook: copies the event JSON into
     /// the spool folder (atomically, via a hidden temp file) and exits 0.
+    /// When the turn in progress began, so the stopwatch matches Claude's
+    /// own: the newest typed prompt in the transcript (tool results are
+    /// "user" entries too, so only plain-text ones count). Reads the tail only.
+    static func lastPromptTime(_ path: String) -> Date? {
+        guard let h = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? h.close() }
+        let end = (try? h.seekToEnd()) ?? 0
+        try? h.seek(toOffset: end > 2_000_000 ? end - 2_000_000 : 0)
+        guard let data = try? h.readToEnd(), let text = String(data: data, encoding: .utf8) else { return nil }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        for line in text.split(separator: "\n").reversed() where line.contains("\"type\":\"user\"") {
+            guard let j = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  j["type"] as? String == "user", j["isMeta"] as? Bool != true,
+                  let msg = j["message"] as? [String: Any], let stamp = j["timestamp"] as? String else { continue }
+            let typed: Bool = switch msg["content"] {
+            case is String: true
+            case let parts as [[String: Any]]: !parts.contains { $0["type"] as? String == "tool_result" }
+            default: false
+            }
+            if typed { return iso.date(from: stamp) }
+        }
+        return nil
+    }
+
     private static func writeScript() throws {
         let fm = FileManager.default
         try fm.createDirectory(at: hookScript.deletingLastPathComponent(), withIntermediateDirectories: true)

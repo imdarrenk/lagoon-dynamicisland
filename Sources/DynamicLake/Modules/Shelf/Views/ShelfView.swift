@@ -203,17 +203,20 @@ private struct ShelfCard: View {
         VStack(spacing: 0) {
             ZStack(alignment: .topTrailing) {
                 ShelfThumbnail(item: item, store: store)
+                    // Dim the thumbnail's own pixels, so the darkening has
+                    // exactly its shape and corners (a separate rounded
+                    // rect never matched every image's aspect and radius).
+                    .brightness(copied ? -0.5 : 0)
+                    .animation(Motion.small, value: copied)
                     .frame(width: Self.width - 8, height: Self.thumb)
                     .overlay {
                         if copied {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.black.opacity(0.6))
-                                VStack(spacing: 2) {
-                                    Image(systemName: "checkmark").font(.system(size: 16, weight: .bold))
-                                    Text("Copied").font(.system(size: 10, weight: .semibold))
-                                }
-                                .foregroundStyle(.white)
+                            VStack(spacing: 2) {
+                                Image(systemName: "checkmark").font(.system(size: 16, weight: .bold))
+                                Text("Copied").font(.system(size: 10, weight: .semibold))
                             }
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.5), radius: 3)
                             .transition(.opacity.combined(with: .scale(scale: 0.9)))
                         }
                     }
