@@ -20,7 +20,8 @@ struct IslandRootView: View {
                 // The mirror covers the whole island, so it sits on plain
                 // black: glass behind it only showed through as grey while
                 // the camera faded out on close.
-                IslandSurface(shape: shape, glass: IslandController.glassy(controller.state) && controller.surfaceGlass
+                IslandSurface(shape: shape, glass: IslandController.glassy(controller.state)
+                                  && (controller.surfaceGlass || controller.bodyGlass)
                                   && !(controller.state == .expanded && controller.selectedTab == .mirror),
                               present: controller.state != .idle,
                               notchFraction: layout.notch.height / max(controller.targetMetrics.height, 1))

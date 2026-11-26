@@ -320,9 +320,10 @@ final class IslandController: ObservableObject {
     /// Called just before the surface glass drops for a close, while live
     /// AppKit content (the mirror) is still on screen to snapshot.
     var willDropSurfaceGlass: (() -> Void)?
-    /// The island body's own glass. It's frame-sized, so it can follow the
-    /// open spring: on from the moment the island starts opening (no black
-    /// hold), off the moment it starts closing.
+    /// The island body's glass while opening. The glass and frost panes
+    /// are frame-sized, so they follow the open spring: on from the moment
+    /// the island starts opening (it grows out already clear, no black
+    /// hold), off one frame before it starts closing.
     @Published private(set) var bodyGlass = false
     /// The tab bar's glass. The bar doesn't move while the island opens, so
     /// it's glass from the moment it appears (a stand-in swapped for glass
@@ -1144,11 +1145,12 @@ final class IslandController: ObservableObject {
         // was and blurred, and live glass (or the camera) inside that blur
         // renders as a flat grey slab. Swap the glass for its stand-ins
         // first, and start the close on the next frame.
-        if Self.glassy(state), glassReady || surfaceGlass || tabGlass {
+        if Self.glassy(state), glassReady || surfaceGlass || bodyGlass || tabGlass {
             if surfaceGlass { willDropSurfaceGlass?() }
             glassTask?.cancel()
             glassReady = false
             surfaceGlass = false
+            bodyGlass = false
             tabGlass = false
             pendingClose = after(1.0 / 60) { [weak self] in
                 self?.pendingClose = nil

@@ -94,7 +94,7 @@ private struct GlassBody: View {
 
     /// Tint left at the lip: dark enough that white text and controls stay
     /// readable over a white window (0.02 washed out completely).
-    private static let floor: CGFloat = 0.55
+    private static let floor: CGFloat = 0.4
 
     private static func lip(_ k: CGFloat) -> UnitPoint { UnitPoint(x: 0.5, y: k) }
 
