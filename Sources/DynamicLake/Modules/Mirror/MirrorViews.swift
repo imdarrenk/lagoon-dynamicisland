@@ -50,10 +50,6 @@ struct MirrorTabView: View {
                                              bottomTrailingRadius: radius, style: .continuous)
         return ZStack(alignment: .top) {
             Color(white: 0.06)
-            Image(systemName: "web.camera")
-                .font(.system(size: 24))
-                .foregroundStyle(.white.opacity(0.22))
-                .frame(maxHeight: .infinity)
             // Out of the tree before the island closes: an AppKit view
             // inside the closing blur renders as a grey slab. The frozen
             // last frame stands in, so the picture shrinks into the notch.
@@ -70,13 +66,15 @@ struct MirrorTabView: View {
                     .animation(.easeOut(duration: 0.3), value: service.running)
             }
             NotchFade(notch: layout.notch)
-            RestartButton { service.restart() }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                // Tucked in near-concentric with the rounded corner, clear
-                // of the glass edge.
-                .padding(.bottom, max(10, (radius - 13) * 0.8))
-                .padding(.trailing, max(12, radius - 8))
+            // Only when the camera couldn't start: sits in the middle of
+            // the island.
+            if service.failed {
+                RestartButton { service.restart() }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
+            }
         }
+        .animation(Motion.small, value: service.failed)
         .clipShape(picture)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .contain)
@@ -84,8 +82,8 @@ struct MirrorTabView: View {
     }
 }
 
-/// Small glass button in the corner of the mirror that restarts the camera
-/// when the picture doesn't come up.
+/// Glass button in the middle of the mirror that restarts the camera when
+/// the picture couldn't come up.
 private struct RestartButton: View {
     let action: () -> Void
     private let spins = State(initialValue: 0)

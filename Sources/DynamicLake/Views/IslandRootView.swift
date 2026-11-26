@@ -32,6 +32,9 @@ struct IslandRootView: View {
                     FlyingArtwork(service: modules.nowPlaying, controller: controller)
                     FlyingVisualiser(service: modules.nowPlaying, controller: controller)
                 }
+                // Dragged up towards the notch: the content goes with it.
+                .opacity(1 - controller.tuckProgress)
+                .blur(radius: controller.tuckProgress * 4)
                 .mask(shape.fill(Color.black))
             }
             .contentShape(shape)
@@ -67,6 +70,20 @@ struct IslandRootView: View {
             }
 
             AbsorbLayer(drop: modules.drop)
+
+            // Tucked-away activities wait as a small pill beside the notch.
+            ZStack {
+                if controller.traceVisible {
+                    TuckedTrace(ids: controller.tuckedIDs, modules: modules) {
+                        if let id = controller.topTucked { controller.restore(id) }
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.5, anchor: .leading)))
+                }
+            }
+            .frame(width: layout.canvasSize.width, alignment: .topLeading)
+            .offset(x: controller.traceRect(canvasWidth: layout.canvasSize.width, metrics: controller.shape).minX,
+                    y: controller.traceRect(canvasWidth: layout.canvasSize.width).minY)
+            .animation(Motion.wings, value: controller.traceVisible)
         }
         .animation(Motion.small, value: expanded && controller.isActive(.hud))
         .animation(Motion.expand, value: controller.state == .expanded)
@@ -139,6 +156,55 @@ struct IslandRootView: View {
         }
         .frame(width: size, height: size)
         .offset(x: controller.shape.outerWidth / 2 + 6 + size / 2, y: 1)
+    }
+}
+
+/// The tucked trace: one small glyph per activity tucked into the notch,
+/// in its own colour, on a black pill that reads as part of the island.
+private struct TuckedTrace: View {
+    let ids: [ActivityID]
+    let modules: ModuleHub
+    let restore: () -> Void
+
+    var body: some View {
+        let size = IslandController.traceSize(count: ids.count)
+        HStack(spacing: 3) {
+            ForEach(ids, id: \.self) { id in
+                Image(systemName: Self.symbol(id))
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(color(id))
+                    .frame(width: 11, height: 11)
+                    .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .background(Capsule().fill(Color.black))
+        .contentShape(Capsule())
+        .onTapGesture(perform: restore)
+        .animation(Motion.small, value: ids)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Hidden activities")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(named: "Show", restore)
+    }
+
+    private static func symbol(_ id: ActivityID) -> String {
+        switch id {
+        case .nowPlaying: "music.note"
+        case .calendar: "calendar"
+        case .agent: "asterisk"
+        case .drive: "externaldrive.fill"
+        default: "circle.fill"
+        }
+    }
+
+    private func color(_ id: ActivityID) -> Color {
+        switch id {
+        case .nowPlaying: modules.nowPlaying.accent
+        case .calendar: modules.calendar.upcoming?.tint ?? .blue
+        case .agent: .orange
+        default: .white
+        }
     }
 }
 

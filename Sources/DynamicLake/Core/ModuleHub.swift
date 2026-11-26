@@ -16,6 +16,7 @@ final class ModuleHub {
     let calendar: CalendarService
     let downloads: DownloadsService
     let agents: AgentService
+    let lidGuard: LidGuard
     let drives: DrivesService
     let mirror = MirrorService()
     let unlock: UnlockService
@@ -35,6 +36,7 @@ final class ModuleHub {
         calendar = CalendarService(controller: controller)
         downloads = DownloadsService(controller: controller)
         agents = AgentService(controller: controller)
+        lidGuard = LidGuard(agents: agents)
         drives = DrivesService(controller: controller)
         unlock = UnlockService(controller: controller)
         self.controller = controller
@@ -113,6 +115,7 @@ final class ModuleHub {
         calendar.stop()
         downloads.stop()
         agents.stop()
+        lidGuard.stop()
         drives.stop()
         unlock.stop()
         clipboard.stop()

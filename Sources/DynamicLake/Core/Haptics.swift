@@ -21,6 +21,19 @@ enum Haptics {
     /// interaction: a single firm tap, never a double.
     static func heavy() { tap() }
 
+    /// Something didn't work (a drive that won't eject): three quick taps,
+    /// a shake you feel, unlike the single tap of everything that worked.
+    static func error() {
+        guard ready(min: 0.15) else { return }
+        perform()
+        for i in 1...2 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.075 * Double(i)) {
+                MainActor.assumeIsolated { perform() }
+            }
+        }
+        last = Date().addingTimeInterval(0.15)
+    }
+
     /// One tap per interaction: anything inside this window (e.g. a press
     /// followed by the action it triggers) is swallowed.
     private static func ready(min interval: TimeInterval) -> Bool {

@@ -34,6 +34,13 @@ final class IslandWindowManager {
     private var swipeDY: CGFloat = 0
     private var swipeDone = false
     private var swipeLastStep = 0
+    /// Locked once the fingers have moved a little: 1 vertical, 2 sideways.
+    private var swipeAxis = 0
+    /// Fingers' travel upwards this gesture (negative: down), and speed.
+    private var swipeUp: CGFloat = 0
+    private var swipeVelocity: CGFloat = 0
+    private var swipeTime: TimeInterval = 0
+    private var onTrace = false
     private var swipeScroller: NSScrollView?
     private var swipeScrollerOrigin: CGPoint = .zero
 
@@ -191,16 +198,23 @@ final class IslandWindowManager {
 
     private func handleScroll(_ event: NSEvent) {
         // Trackpad gestures only (not mouse wheels), ignoring momentum.
-        guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty,
-              let panel, event.window === panel,
+        guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return }
+        // Fingers lifted: the island commits or springs back.
+        if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            if controller.isTuckDragging { controller.endTuckDrag(up: swipeUp, velocity: swipeVelocity) }
+            return
+        }
+        guard let panel, event.window === panel,
               controller.state == .expanded || controller.switcherOpen
                 || (controller.isPointerInside && (controller.state == .compact || controller.state == .peek))
                 || (controller.isPointerInside && controller.state == .idle && controller.hasMinimized)
+                || onTrace
         else { return }
         let canStepTabs = controller.state == .expanded || controller.switcherOpen
 
         if event.phase.contains(.began) {
             swipeDX = 0; swipeDY = 0; swipeDone = false; swipeLastStep = 0
+            swipeAxis = 0; swipeUp = 0; swipeVelocity = 0; swipeTime = event.timestamp
             // A horizontally scrolling area under the fingers (the Shelf row)
             // gets the swipe first; tabs switch only if it didn't move.
             swipeScroller = horizontalScroller(at: event.locationInWindow, in: panel)
@@ -210,24 +224,28 @@ final class IslandWindowManager {
 
         swipeDX += event.scrollingDeltaX
         swipeDY += event.scrollingDeltaY
-        // Swipe up on the hovered island (alert in the wings, its peek, or
-        // the switcher) dismisses the activity. Deltas follow the natural-
-        // scrolling setting; flip them back to finger direction.
-        // Open on one activity in full (the event view): swipe up tucks it
-        // away; the island's other tabs keep vertical swipes for scrolling.
-        if controller.state == .expanded, let f = controller.expandedFocus, controller.selectedTab == f.tab,
-           abs(swipeDY) > 40, abs(swipeDY) > abs(swipeDX) * 1.5 {
-            swipeDone = true
-            let fingersUp = event.isDirectionInvertedFromDevice ? swipeDY < 0 : swipeDY > 0
-            if fingersUp { controller.dismissExpanded() }
+        // Deltas follow the natural-scrolling setting; flip them back to
+        // finger direction (positive: fingers moving up).
+        let up = event.isDirectionInvertedFromDevice ? -event.scrollingDeltaY : event.scrollingDeltaY
+        swipeUp += up
+        let dt = max(event.timestamp - swipeTime, 1.0 / 240)
+        swipeTime = event.timestamp
+        swipeVelocity = swipeVelocity * 0.6 + (up / CGFloat(dt)) * 0.4
+
+        if swipeAxis == 0, hypot(swipeDX, swipeDY) > 8 {
+            swipeAxis = abs(swipeDY) > abs(swipeDX) * 1.2 ? 1 : 2
+        }
+        // Vertical: the island follows the fingers, up into the notch to
+        // tuck the activity away, or down out of it to bring one back.
+        // Open on one activity in full (the event view) it tucks too; other
+        // tabs keep vertical swipes for scrolling.
+        if swipeAxis == 1 {
+            if controller.state == .expanded,
+               !(controller.expandedFocus.map { $0.tab == controller.selectedTab } ?? false) { return }
+            controller.trackTuckDrag(swipeUp)
             return
         }
-        if controller.state != .expanded, abs(swipeDY) > 30, abs(swipeDY) > abs(swipeDX) * 1.5 {
-            swipeDone = true
-            let fingersUp = event.isDirectionInvertedFromDevice ? swipeDY < 0 : swipeDY > 0
-            if fingersUp { controller.dismissPeeked() } else { controller.restoreMinimized() }
-            return
-        }
+        guard swipeAxis == 2 else { return }
         // The first switch comes quickly; carrying on the same way needs a
         // longer stretch per extra tab, so a long swipe jumps several but a
         // normal one never skips by accident. A reversal counts from the turn.
@@ -379,13 +397,27 @@ final class IslandWindowManager {
                                     metrics: held, padding: 4, bottomPadding: 6)
     }
 
+    private func isPointerOnTrace() -> Bool {
+        guard let panel, controller.traceVisible else { return false }
+        let p = NSEvent.mouseLocation
+        let local = CGPoint(x: p.x - panel.frame.minX, y: panel.frame.maxY - p.y)
+        return controller.traceRect(canvasWidth: panel.frame.width).insetBy(dx: -6, dy: -4).contains(local)
+    }
+
     private func pointerMoved() {
         guard let panel, panel.isVisible else { return }
         // Fast reject: only the top strip of the chosen screen matters.
         let p = NSEvent.mouseLocation
-        let inside = panel.frame.insetBy(dx: -2, dy: -2).contains(p) && isPointerOnIsland()
+        let near = panel.frame.insetBy(dx: -2, dy: -2).contains(p)
+        let inside = near && isPointerOnIsland()
+        // The tucked trace beside the notch: hover previews, click restores.
+        let trace = near && !inside && isPointerOnTrace()
+        if trace != onTrace {
+            onTrace = trace
+            controller.setTracePreview(trace)
+        }
         // While typing in the search field the panel keeps taking clicks.
-        let takeEvents = inside || panel.allowsKey
+        let takeEvents = inside || trace || panel.allowsKey
         if panel.ignoresMouseEvents == takeEvents { panel.ignoresMouseEvents = !takeEvents }
         controller.pointerMoved(inside: inside)
     }

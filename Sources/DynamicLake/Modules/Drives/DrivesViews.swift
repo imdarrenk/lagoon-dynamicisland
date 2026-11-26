@@ -169,8 +169,9 @@ private struct DriveCard: View {
     }
 
     private func ejectButton(_ state: DrivesService.EjectState) -> some View {
+        // No tap on press: the trackpad click already is one, and a second
+        // straight after read as a double. A failure shakes instead.
         Button {
-            Haptics.tap()
             service.eject(drive)
         } label: {
             Group {
@@ -186,6 +187,8 @@ private struct DriveCard: View {
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .modifier(Shake(travel: CGFloat(service.ejectFailures[drive.id] ?? 0)))
+        .animation(.linear(duration: 0.36), value: service.ejectFailures[drive.id] ?? 0)
         .help("Eject \(drive.name)")
         .accessibilityLabel("Eject \(drive.name)")
     }
@@ -242,7 +245,6 @@ private struct DriveCard: View {
         Button(armed.wrappedValue ? "Click to Confirm" : "Force Eject") {
             if armed.wrappedValue {
                 armed.wrappedValue = false
-                Haptics.tap()
                 service.forceEject(drive)
             } else {
                 armed.wrappedValue = true
@@ -296,5 +298,21 @@ private struct DriveCard: View {
         if b.isApp { return b.app ?? b.process }
         if let app = b.app { return "\(b.process) in \(app)" }
         return b.process
+    }
+}
+
+/// A side-to-side shake, three swings that die away, played once each
+/// time `travel` goes up by one.
+private struct Shake: GeometryEffect {
+    var travel: CGFloat
+    var animatableData: CGFloat {
+        get { travel }
+        set { travel = newValue }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        let t = travel - travel.rounded(.down)
+        let x = 5 * sin(t * .pi * 6) * (1 - t)
+        return ProjectionTransform(CGAffineTransform(translationX: x, y: 0))
     }
 }

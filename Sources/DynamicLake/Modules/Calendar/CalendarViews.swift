@@ -2,12 +2,21 @@ import AppKit
 import SwiftUI
 
 extension CalendarEvent {
-    /// Calendar colour for icons.
-    var tint: Color { Color(nsColor: color) }
+    /// Calendar colour for icons. Everything sits on black, so a very
+    /// dark calendar colour (black, navy, deep brown) is lifted towards
+    /// white until it reads, keeping a hint of its hue.
+    var tint: Color { Color(nsColor: legible) }
     /// Lighter version for text on the dark tinted pill, so it stays legible.
     var textTint: Color {
+        Color(nsColor: legible.blended(withFraction: 0.3, of: .white) ?? legible)
+    }
+
+    private var legible: NSColor {
         let c = color.usingColorSpace(.sRGB) ?? color
-        return Color(nsColor: c.blended(withFraction: 0.3, of: .white) ?? c)
+        let luma = 0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent
+        let floor = 0.45
+        guard luma < floor else { return c }
+        return c.blended(withFraction: (floor - luma) / (1 - luma), of: .white) ?? c
     }
 
     var timeText: String {

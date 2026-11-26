@@ -20,6 +20,8 @@ final class UISound {
         player.prepareToPlay()
     }
 
+    var duration: TimeInterval { player.duration }
+
     func play(volume: Float = 1) {
         player.stop()
         player.currentTime = 0
@@ -79,7 +81,7 @@ final class UISound {
     }
 
     /// 16-bit mono PCM WAV.
-    private static func wav(_ samples: [Float], rate: Int) -> Data {
+    static func wav(_ samples: [Float], rate: Int) -> Data {
         var d = Data()
         func put<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
         let bytes = samples.count * 2

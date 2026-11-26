@@ -28,6 +28,8 @@ struct AgentSession: Identifiable, Equatable {
     var turnStart = Date()
     var turnEnd: Date?
     var updated = Date()
+    /// Claude Code's transcript for this session (where an interrupt shows).
+    var transcript: String?
 
     var isLive: Bool {
         switch phase {
@@ -60,6 +62,9 @@ final class AgentService: ObservableObject {
     private var doneTasks: [String: DispatchWorkItem] = [:]
     private var staleTimer: Timer?
     private var started = false
+    /// Transcripts of live sessions, watched for an interrupt.
+    private var transcriptWatch: [String: (path: String, source: DispatchSourceFileSystemObject)] = [:]
+    private var interruptChecks: [String: DispatchWorkItem] = [:]
 
     static let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("DynamicLake", isDirectory: true)
@@ -122,6 +127,7 @@ final class AgentService: ObservableObject {
         try? FileManager.default.removeItem(at: Self.spool)
         staleTimer?.invalidate()
         staleTimer = nil
+        for id in Array(transcriptWatch.keys) { unwatchTranscript(id) }
         doneTasks.values.forEach { $0.cancel() }
         doneTasks.removeAll()
         store.removeAll()
@@ -161,6 +167,7 @@ final class AgentService: ObservableObject {
         let project = cwd.isEmpty ? "Claude Code" : URL(fileURLWithPath: cwd).lastPathComponent
         var s = store[id] ?? AgentSession(id: id, project: project)
         if !cwd.isEmpty { s.project = project }
+        if let path = e["transcript_path"] as? String, !path.isEmpty { s.transcript = path }
         s.updated = Date()
         let wasLive = s.isLive
 
@@ -203,6 +210,7 @@ final class AgentService: ObservableObject {
             s.phase = .waiting(message)
             store[id] = s
             publish()
+            controller.surface(.agent)
             controller.peek(.agent, duration: 4)
             Haptics.tap()
             return
@@ -214,6 +222,7 @@ final class AgentService: ObservableObject {
             store[id] = s
             scheduleIdle(id)
             publish()
+            controller.surface(.agent)
             controller.peek(.agent, duration: 3.5)
             return
         default:
@@ -267,6 +276,8 @@ final class AgentService: ObservableObject {
         }
         pendingPeek = false
 
+        syncTranscriptWatch()
+
         // Only while something runs: catch turns that were interrupted.
         if liveCount > 0, staleTimer == nil {
             let t = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
@@ -279,6 +290,84 @@ final class AgentService: ObservableObject {
             staleTimer?.invalidate()
             staleTimer = nil
         }
+    }
+
+    // MARK: Interrupts
+
+    /// Stopping a turn (Esc, or the stop button) fires no Stop hook; Claude
+    /// Code only writes "[Request interrupted by user]" to the transcript.
+    /// Watch the transcripts of live sessions (file events, nothing while
+    /// idle) and end the turn when that line is the newest message.
+    private func syncTranscriptWatch() {
+        let live = Dictionary(uniqueKeysWithValues: store.values.compactMap { s in
+            s.isLive ? s.transcript.map { (s.id, $0) } : nil
+        })
+        for (id, w) in transcriptWatch where live[id] != w.path { unwatchTranscript(id) }
+        for (id, path) in live where transcriptWatch[id] == nil {
+            let fd = open(path, O_EVTONLY)
+            guard fd >= 0 else { continue }
+            let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .extend],
+                                                                queue: .main)
+            src.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.scheduleInterruptCheck(id) } }
+            src.setCancelHandler { close(fd) }
+            src.resume()
+            transcriptWatch[id] = (path, src)
+        }
+    }
+
+    private func unwatchTranscript(_ id: String) {
+        transcriptWatch[id]?.source.cancel()
+        transcriptWatch[id] = nil
+        interruptChecks[id]?.cancel()
+        interruptChecks[id] = nil
+    }
+
+    /// Transcripts are written in bursts while a turn streams: check once
+    /// the burst settles.
+    private func scheduleInterruptCheck(_ id: String) {
+        interruptChecks[id]?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.checkInterrupted(id) }
+        }
+        interruptChecks[id] = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+    }
+
+    private func checkInterrupted(_ id: String) {
+        interruptChecks[id] = nil
+        guard var s = store[id], s.isLive, let path = s.transcript,
+              Self.lastMessageIsInterrupt(path) else { return }
+        islandLog.info("agent turn interrupted")
+        s.phase = .idle
+        s.turnEnd = Date()
+        for i in s.steps.indices { s.steps[i].done = true }
+        store[id] = s
+        doneTasks[id]?.cancel()
+        publish()
+    }
+
+    /// True when the newest user/assistant entry is Claude Code's interrupt
+    /// note. Reads the last 64 KB only.
+    static func lastMessageIsInterrupt(_ path: String) -> Bool {
+        guard let h = FileHandle(forReadingAtPath: path) else { return false }
+        defer { try? h.close() }
+        let end = (try? h.seekToEnd()) ?? 0
+        try? h.seek(toOffset: end > 65_536 ? end - 65_536 : 0)
+        guard let data = try? h.readToEnd(), let text = String(data: data, encoding: .utf8) else { return false }
+        for line in text.split(separator: "\n").reversed() {
+            let user = line.contains("\"type\":\"user\"")
+            guard user || line.contains("\"type\":\"assistant\""),
+                  let j = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  let type = j["type"] as? String, type == "user" || type == "assistant" else { continue }
+            guard type == "user", let msg = j["message"] as? [String: Any] else { return false }
+            let texts: [String] = switch msg["content"] {
+            case let t as String: [t]
+            case let parts as [[String: Any]]: parts.compactMap { $0["text"] as? String }
+            default: []
+            }
+            return texts.contains { $0.hasPrefix("[Request interrupted by user") }
+        }
+        return false
     }
 
     private func expireStale() {

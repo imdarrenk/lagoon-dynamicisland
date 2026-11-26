@@ -205,6 +205,24 @@ private struct NowPlayingPane: View {
             } footer: {
                 Text("How long a paused song stays in the wings before the island tucks away.")
             }
+            if !prefs.mutedPlayers.isEmpty {
+                Section {
+                    ForEach(prefs.mutedPlayers, id: \.self) { id in
+                        HStack {
+                            AppRow(bundleID: id)
+                            Spacer()
+                            Button("Show Again") {
+                                prefs.mutedPlayers.removeAll { $0 == id }
+                                service.applyMutedPlayers()
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Hidden Players")
+                } footer: {
+                    Text("Music from these apps never shows on the island. Right-click the island while one plays to add it.")
+                }
+            }
         }
         .formStyle(.grouped)
     }
@@ -450,6 +468,18 @@ private struct AgentsPane: View {
                 Text("Coding Agents")
             } footer: {
                 Text("While Claude Code works, its mark turns beside the notch with the time elapsed. Hover it to see the steps, and a short card shows when it needs you or finishes. Connecting adds a small hook to ~/.claude/settings.json (a backup is kept next to it); Disconnect removes only that hook.")
+            }
+
+            Section {
+                Toggle("Keep Working with the Lid Closed", isOn: $prefs.lidKeepAwake)
+                Picker("Lid Closed Sound", selection: $prefs.lidChime) {
+                    ForEach(LidChime.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+                .disabled(!prefs.lidKeepAwake)
+                // Hear each one as it is picked.
+                .onChange(of: prefs.lidChime) { _, new in LidChime(rawValue: new)?.play() }
+            } footer: {
+                Text("While Claude Code is working, closing the lid plays a sound and the Mac stays awake so the turn can finish. About 20 seconds after it stops, the Mac sleeps as usual. On battery it lets go below 10%. Keep it somewhere it can breathe: a closed laptop in a bag gets hot. If the Mac is muted, the sound plays at 5% and then it goes quiet again.")
             }
         }
         .formStyle(.grouped)

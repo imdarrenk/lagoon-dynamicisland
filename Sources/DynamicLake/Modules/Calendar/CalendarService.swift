@@ -84,6 +84,8 @@ final class CalendarService: ObservableObject {
     private var peeked: Set<String> = []
     /// Heads-ups the user cleared; they stay gone until the event is over.
     private var dismissed: Set<String> = []
+    /// Events already brought back out at their start.
+    private var startSurfaced: Set<String> = []
     private var started = false
 
     /// Heads-up shows this long before an event starts (Settings)…
@@ -93,7 +95,6 @@ final class CalendarService: ObservableObject {
 
     init(controller: IslandController) {
         self.controller = controller
-        controller.setDismissAction(.calendar) { [weak self] in self?.dismissHeadsUp() }
         // Opened from the event's activity or peek: show that event.
         controller.expandObservers.append { [weak self] source in
             guard let self else { return }
@@ -362,7 +363,10 @@ final class CalendarService: ObservableObject {
             return
         }
         setUpcoming(showing)
-        let fireAt = [showing.map(hideAt), later].compactMap { $0 }.min() ?? now.addingTimeInterval(60)
+        // Also wake as the shown event begins, so a tucked heads-up can
+        // come back out for the start.
+        let startsAt = showing.map(\.start).flatMap { $0 > now ? $0 : nil }
+        let fireAt = [showing.map(hideAt), later, startsAt].compactMap { $0 }.min() ?? now.addingTimeInterval(60)
         let t = Timer(fire: fireAt.addingTimeInterval(0.5), interval: 0, repeats: false) { [weak self] _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.scheduleHeadsUp() } }
         }
@@ -391,8 +395,17 @@ final class CalendarService: ObservableObject {
         }
         islandLog.info("calendar heads-up \(event.id.hasPrefix("demo-") ? "demo" : "event", privacy: .public)")
         controller.register(Activity(id: .calendar, priority: .calendar))
+        let key = Self.dismissKey(event)
         if !peeked.contains(event.id) {
             peeked.insert(event.id)
+            // A new heads-up comes out even if the last one was tucked away.
+            controller.surface(.calendar)
+            controller.peek(.calendar, duration: 4)
+        } else if event.start <= Date(), event.start > Date().addingTimeInterval(-60),
+                  !startSurfaced.contains(key) {
+            // Tucked away earlier: it comes back as the event begins.
+            startSurfaced.insert(key)
+            controller.surface(.calendar)
             controller.peek(.calendar, duration: 4)
         }
     }

@@ -58,6 +58,8 @@ final class DrivesService: ObservableObject {
     @Published private(set) var blockers: [String: [DriveBlocker]] = [:]
     @Published private(set) var scanning: Set<String> = []
     @Published private(set) var ejectState: [String: EjectState] = [:]
+    /// Bumped on each failed eject, so the card can shake its button.
+    @Published private(set) var ejectFailures: [String: Int] = [:]
 
     private let controller: IslandController
     private var observers: [NSObjectProtocol] = []
@@ -197,7 +199,8 @@ final class DrivesService: ObservableObject {
                 guard let self else { return }
                 if self.blockers[d.id]?.isEmpty == false {
                     self.ejectState[d.id] = .failed("in use")
-                    Haptics.tap()
+                    self.ejectFailures[d.id, default: 0] += 1
+                    Haptics.error()
                 } else {
                     self.removeSimulated(d, .ejected)
                 }
@@ -212,7 +215,8 @@ final class DrivesService: ObservableObject {
                     guard let self, let message else { return }
                     self.ejectedByUs.remove(d.id)
                     self.ejectState[d.id] = .failed(message)
-                    Haptics.tap()
+                    self.ejectFailures[d.id, default: 0] += 1
+                    Haptics.error()
                     self.scanBlockers(d)
                 }
             }
@@ -232,6 +236,8 @@ final class DrivesService: ObservableObject {
                 guard let self, !ok, self.drives.contains(where: { $0.id == d.id }) else { return }
                 self.ejectedByUs.remove(d.id)
                 self.ejectState[d.id] = .failed("Force eject didn't work.")
+                self.ejectFailures[d.id, default: 0] += 1
+                Haptics.error()
             }
         }
     }

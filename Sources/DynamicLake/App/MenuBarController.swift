@@ -28,15 +28,34 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         windowManager.contextMenu = { [weak self] in
             let menu = NSMenu()
-            self?.fill(menu)
+            self?.fill(menu, island: true)
             return menu
         }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) { fill(menu) }
 
-    private func fill(_ menu: NSMenu) {
+    /// The activity the island's menu was opened on (kept for its actions).
+    private var menuActivity: ActivityID?
+
+    private func fill(_ menu: NSMenu, island: Bool = false) {
         menu.removeAllItems()
+
+        // Right-clicked on a live activity: ways to put it away.
+        if island {
+            menuActivity = controller.contextActivity
+            if let id = menuActivity {
+                menu.addItem(item("Hide Until It Changes", #selector(hideUntilChange)))
+                menu.addItem(item("Hide for 1 Hour", #selector(hideForHour)))
+                if id == .nowPlaying, let app = playerName {
+                    menu.addItem(item("Don't Show Music from \(app)", #selector(mutePlayer)))
+                }
+            }
+            if controller.hasMinimized {
+                menu.addItem(item("Show Hidden", #selector(showHidden)))
+            }
+            if menu.numberOfItems > 0 { menu.addItem(.separator()) }
+        }
 
         menu.addItem(item(controller.state == .expanded ? "Collapse Island" : "Expand Island",
                           #selector(toggleExpanded)))
@@ -92,6 +111,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     @objc private func toggleExpanded() { controller.toggleExpanded() }
+
+    private var playerName: String? {
+        guard let id = windowManager.modules.nowPlaying.snapshot?.bundleID, !id.isEmpty else { return nil }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+            return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+        }
+        return nil
+    }
+
+    @objc private func hideUntilChange() { if let id = menuActivity { controller.tuck(id) } }
+    @objc private func hideForHour() { if let id = menuActivity { controller.tuck(id, for: 3600) } }
+    @objc private func mutePlayer() { windowManager.modules.nowPlaying.muteCurrentPlayer() }
+    @objc private func showHidden() { controller.restoreMinimized() }
     @objc private func simulateAlert() {
         controller.register(Activity(id: .demoAlert, priority: .charging, lifetime: 3))
     }

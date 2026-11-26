@@ -33,6 +33,9 @@ final class Preferences: ObservableObject {
     /// Unpinned items expire after this many days (0 = never).
     @Published var shelfRetentionDays: Int { didSet { defaults.set(shelfRetentionDays, forKey: Keys.shelfRetentionDays) } }
     /// Bundle IDs whose clipboard is never recorded.
+    /// Players whose music never takes the island (right-click "Don't Show
+    /// Music from …"), by bundle id.
+    @Published var mutedPlayers: [String] { didSet { defaults.set(mutedPlayers, forKey: Keys.mutedPlayers) } }
     @Published var clipboardExcludedApps: [String] { didSet { defaults.set(clipboardExcludedApps, forKey: Keys.clipboardExcludedApps) } }
 
     /// Replace the system volume / brightness overlay (needs Accessibility).
@@ -54,6 +57,10 @@ final class Preferences: ObservableObject {
     @Published var downloadsEnabled: Bool { didSet { defaults.set(downloadsEnabled, forKey: Keys.downloadsEnabled) } }
     /// Coding agent (Claude Code) status in the island.
     @Published var agentsEnabled: Bool { didSet { defaults.set(agentsEnabled, forKey: Keys.agentsEnabled) } }
+    /// Stay awake with the lid shut while Claude Code works, and chime on close.
+    @Published var lidKeepAwake: Bool { didSet { defaults.set(lidKeepAwake, forKey: Keys.lidKeepAwake) } }
+    /// Which `LidChime` plays when the lid closes.
+    @Published var lidChime: String { didSet { defaults.set(lidChime, forKey: Keys.lidChime) } }
     @Published var hapticsEnabled: Bool { didSet { defaults.set(hapticsEnabled, forKey: Keys.hapticsEnabled) } }
     /// Blur and dim the rest of the screen while the island is expanded.
     @Published var backdropBlur: Bool { didSet { defaults.set(backdropBlur, forKey: Keys.backdropBlur) } }
@@ -89,6 +96,8 @@ final class Preferences: ObservableObject {
         static let calendarHeadsUp = "calendarHeadsUp"
         static let downloadsEnabled = "downloadsEnabled"
         static let agentsEnabled = "agentsEnabled"
+        static let lidKeepAwake = "lidKeepAwake"
+        static let lidChime = "lidChime"
         static let hapticsEnabled = "hapticsEnabled"
         static let backdropBlur = "backdropBlur"
         static let shelfDropEnabled = "shelfDropEnabled"
@@ -96,6 +105,7 @@ final class Preferences: ObservableObject {
         static let clipboardHistoryLimit = "clipboardHistoryLimit"
         static let shelfRetentionDays = "shelfRetentionDays"
         static let clipboardExcludedApps = "clipboardExcludedApps"
+        static let mutedPlayers = "mutedPlayers"
         static let nowPlayingEnabled = "nowPlayingEnabled"
         static let pausedLinger = "pausedLinger"
         static let displayID = "displayID"
@@ -127,6 +137,8 @@ final class Preferences: ObservableObject {
             Keys.calendarHeadsUp: true,
             Keys.downloadsEnabled: true,
             Keys.agentsEnabled: true,
+            Keys.lidKeepAwake: true,
+            Keys.lidChime: "sonar",
             Keys.hapticsEnabled: true,
             Keys.backdropBlur: true,
             Keys.hoverDelay: 0.08,
@@ -163,6 +175,8 @@ final class Preferences: ObservableObject {
         calendarHeadsUp = defaults.bool(forKey: Keys.calendarHeadsUp)
         downloadsEnabled = defaults.bool(forKey: Keys.downloadsEnabled)
         agentsEnabled = defaults.bool(forKey: Keys.agentsEnabled)
+        lidKeepAwake = defaults.bool(forKey: Keys.lidKeepAwake)
+        lidChime = defaults.string(forKey: Keys.lidChime) ?? "sonar"
         hapticsEnabled = defaults.bool(forKey: Keys.hapticsEnabled)
         backdropBlur = defaults.bool(forKey: Keys.backdropBlur)
         displayID = UInt32(truncatingIfNeeded: defaults.integer(forKey: Keys.displayID))
@@ -186,5 +200,6 @@ final class Preferences: ObservableObject {
         meetingLeadMinutes = min(60, max(1, defaults.integer(forKey: Keys.meetingLeadMinutes)))
         showMenuBarIcon = defaults.bool(forKey: Keys.showMenuBarIcon)
         clipboardExcludedApps = defaults.stringArray(forKey: Keys.clipboardExcludedApps) ?? []
+        mutedPlayers = defaults.stringArray(forKey: Keys.mutedPlayers) ?? []
     }
 }

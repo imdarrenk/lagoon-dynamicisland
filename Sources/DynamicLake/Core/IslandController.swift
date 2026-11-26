@@ -378,8 +378,26 @@ final class IslandController: ObservableObject {
     private var pinnedID: ActivityID?
     /// Ongoing activities swiped up out of the wings (music, say). They keep
     /// running but stay tucked into the notch until a swipe down on it.
-    private var minimized: Set<ActivityID> = []
+    private var minimized: Set<ActivityID> = [] {
+        didSet {
+            let ids = minimized.sorted { $0.rawValue < $1.rawValue }
+            if ids != tuckedIDs { withAnimation(Motion.small) { tuckedIDs = ids } }
+        }
+    }
     var hasMinimized: Bool { !minimized.isEmpty }
+    /// Tucked activities, for the little trace beside the notch.
+    @Published private(set) var tuckedIDs: [ActivityID] = []
+    /// Hidden for a set time ("Hide for 1 Hour"): news doesn't bring these
+    /// back; they come back quietly when the time is up.
+    private var snoozed: [ActivityID: Task<Void, Never>] = [:]
+    /// Hovering the trace: a tucked activity shown in its peek, still tucked.
+    private(set) var previewing: ActivityID?
+    /// 0…1 while two fingers drag the island up into the notch: the content
+    /// fades with it.
+    @Published private(set) var tuckProgress: CGFloat = 0
+    private var tuckDrag: TuckDrag?
+    private var tuckDragWatchdog: Task<Void, Never>?
+    private var tuckResetTask: Task<Void, Never>?
     private var switcherOpenTask: Task<Void, Never>?
     private var switcherCloseTask: Task<Void, Never>?
     /// What "swipe up to dismiss" does per activity (e.g. Calendar clears
@@ -570,6 +588,8 @@ final class IslandController: ObservableObject {
         expiryTasks[id]?.cancel()
         expiryTasks[id] = nil
         minimized.remove(id)
+        snoozed.removeValue(forKey: id)?.cancel()
+        if previewing == id { previewing = nil }
         guard activities.removeValue(forKey: id) != nil else { return }
         if peekActivity == id { endPeek() }
         reevaluate()
@@ -642,7 +662,7 @@ final class IslandController: ObservableObject {
     /// Briefly grows the island to show more about an activity (e.g. a new
     /// track), then settles back to compact. Ignored while expanded.
     func peek(_ id: ActivityID, duration: TimeInterval = 2.8) {
-        guard state < .drop, let a = activities[id], !minimized.contains(id) else { return }
+        guard state < .drop, let a = activities[id], !minimized.contains(id) || previewing == id else { return }
         // Don't let a track change peek over a HUD or an alert.
         if let p = primary, p.id != id, p.isTransient, p.priority > a.priority { return }
         let wasPeek = state == .peek && peekActivity != id
@@ -668,6 +688,7 @@ final class IslandController: ObservableObject {
 
     private func endPeek() {
         peekFollowsPointer = false
+        previewing = nil
         peekTask?.cancel()
         peekTask = nil
         if state == .peek { go(to: restingState) }
@@ -690,6 +711,13 @@ final class IslandController: ObservableObject {
     func expand() {
         guard state != .expanded, !screenLocked else { return }
         peekTask?.cancel()
+        // Opened from a tucked activity's preview: it's back.
+        if let id = previewing {
+            previewing = nil
+            minimized.remove(id)
+            snoozed.removeValue(forKey: id)?.cancel()
+            reevaluate()
+        }
         // The camera never turns on by itself: opening the island again
         // goes back to Now Playing rather than straight into the mirror.
         if selectedTab == .mirror { selectedTab = .nowPlaying }
@@ -765,6 +793,11 @@ final class IslandController: ObservableObject {
         // click on the notch brings it back out instead of opening.
         if state < .peek, hasMinimized, !dismissing {
             restoreMinimized()
+            return
+        }
+        // Clicking a tucked activity's preview brings it back for good.
+        if state == .peek, let id = previewing {
+            restore(id)
             return
         }
         if state != .expanded { expand() }
@@ -859,13 +892,14 @@ final class IslandController: ObservableObject {
         if state == .peek, let id = peekActivity, let a = activities[id] {
             peekBlockedUntilLeave = true
             Haptics.tap()
-            if let action = dismissActions[id] { action() } else if a.isTransient { remove(id) } else { minimize(id) }
+            if let action = dismissActions[id] { action(); tuckIfStillLive(id) }
+            else if a.isTransient { remove(id) } else { minimize(id) }
             if state == .peek { endPeek() }
             return
         }
         guard state == .compact, let p = primary else { return }
         // Alerts are removed; ongoing things (music) are tucked away.
-        let action: () -> Void = dismissActions[p.id]
+        let action: () -> Void = dismissActions[p.id].map { act in { [weak self] in act(); self?.tuckIfStillLive(p.id) } }
             ?? (p.isTransient ? { [weak self] in self?.remove(p.id) } : { [weak self] in self?.minimize(p.id) })
         peekBlockedUntilLeave = true
         islandLog.info("dismiss \(p.id.rawValue, privacy: .public)")
@@ -910,6 +944,117 @@ final class IslandController: ObservableObject {
         reevaluate()
     }
 
+    /// A dismiss action ran (an agent's finished turn went quiet) but the
+    /// activity is still going: tuck it rather than leave it in the wings.
+    private func tuckIfStillLive(_ id: ActivityID) {
+        guard let a = activities[id], !a.isTransient else { return }
+        minimize(id)
+    }
+
+    /// Something worth seeing happened to a tucked activity (a new track,
+    /// the meeting starting, the agent needing you): it comes back out.
+    /// The caller peeks it as usual. Snoozed ones stay put.
+    func surface(_ id: ActivityID) {
+        guard minimized.contains(id), snoozed[id] == nil else { return }
+        islandLog.info("surface \(id.rawValue, privacy: .public)")
+        minimized.remove(id)
+        reevaluate()
+    }
+
+    /// The activity the island's right-click menu acts on.
+    var contextActivity: ActivityID? {
+        let id: ActivityID?
+        switch state {
+        case .expanded:
+            if let f = expandedFocus, selectedTab == f.tab { id = f.id } else {
+                id = activities.values.first { Self.tab(for: $0) == selectedTab }?.id
+            }
+        case .peek: id = peekActivity
+        case .compact: id = primary?.id
+        default: id = nil
+        }
+        guard let id, let a = activities[id], !a.isTransient, canPeek(a), !minimized.contains(id) else { return nil }
+        return id
+    }
+
+    /// Right-click "Hide…": tucks an activity, for good until it has news
+    /// (`duration` nil) or for a set time, after which it comes back quietly.
+    func tuck(_ id: ActivityID, for duration: TimeInterval? = nil) {
+        guard activities[id] != nil else { return }
+        islandLog.info("tuck \(id.rawValue, privacy: .public) for \(duration ?? -1)")
+        snoozed.removeValue(forKey: id)?.cancel()
+        if let duration {
+            snoozed[id] = after(duration) { [weak self] in
+                guard let self else { return }
+                self.snoozed[id] = nil
+                guard self.minimized.contains(id) else { return }
+                self.minimized.remove(id)
+                self.reevaluate()
+            }
+        }
+        peekBlockedUntilLeave = true
+        minimized.insert(id)
+        if state == .expanded { collapse(); reevaluate(); return }
+        if state == .peek, peekActivity == id { endPeek() }
+        reevaluate()
+    }
+
+    /// One tucked activity back out (clicked in the trace).
+    func restore(_ id: ActivityID) {
+        guard minimized.contains(id) else { return }
+        snoozed.removeValue(forKey: id)?.cancel()
+        minimized.remove(id)
+        previewing = nil
+        Haptics.tap()
+        reevaluate()
+        if state < .drop {
+            peek(id, duration: 2.5)
+            if state == .peek { peekFollowsPointer = true }
+        }
+    }
+
+    /// Where the tucked trace sits: a small pill just right of the island,
+    /// centred on the menu bar. Canvas coordinates (top-left origin).
+    var traceVisible: Bool { !tuckedIDs.isEmpty && state < .peek && !dismissing && !screenLocked }
+
+    func traceRect(canvasWidth: CGFloat, metrics: IslandMetrics? = nil) -> CGRect {
+        let m = metrics ?? targetMetrics
+        let size = Self.traceSize(count: tuckedIDs.count)
+        return CGRect(x: canvasWidth / 2 + m.outerWidth / 2 + 6,
+                      y: (layout.notch.height - size.height) / 2,
+                      width: size.width, height: size.height)
+    }
+
+    static func traceSize(count: Int) -> CGSize {
+        let n = CGFloat(max(count, 1))
+        return CGSize(width: 10 + n * 11 + (n - 1) * 3, height: 19)
+    }
+
+    /// The newest tucked activity (what a trace hover previews).
+    var topTucked: ActivityID? {
+        minimized.compactMap { activities[$0] }
+            .max { $0.priority != $1.priority ? $0.priority < $1.priority : $0.since < $1.since }?.id
+    }
+
+    private var tracePreviewTask: Task<Void, Never>?
+
+    /// Pointer on the tucked trace: preview the newest tucked activity in its
+    /// peek without un-tucking it. Leaving the peek ends the preview.
+    func setTracePreview(_ on: Bool) {
+        tracePreviewTask?.cancel(); tracePreviewTask = nil
+        guard on else { return }
+        // A short rest first, so passing over the trace doesn't pop it open.
+        tracePreviewTask = after(0.2) { [weak self] in
+            guard let self else { return }
+            self.tracePreviewTask = nil
+            guard self.state < .peek, !self.dismissing, !self.screenLocked, self.previewing == nil,
+                  let top = self.topTucked else { return }
+            self.previewing = top
+            self.peek(top, duration: 2)
+            if self.state == .peek { self.peekFollowsPointer = true } else { self.previewing = nil }
+        }
+    }
+
     /// Swipe down on the notch: tucked-away activities come back out.
     /// Comes back through its peek (the full player for music), then
     /// settles into the wings once the pointer leaves.
@@ -919,6 +1064,8 @@ final class IslandController: ObservableObject {
         let top = minimized.compactMap { activities[$0] }
             .max { $0.priority != $1.priority ? $0.priority < $1.priority : $0.since < $1.since }
         minimized.removeAll()
+        snoozed.values.forEach { $0.cancel() }
+        snoozed.removeAll()
         peekBlockedUntilLeave = true
         Haptics.tap()
         reevaluate()
@@ -927,6 +1074,96 @@ final class IslandController: ObservableObject {
             if state == .peek { peekFollowsPointer = true }
         }
     }
+
+    // MARK: Finger-tracked tuck
+
+    enum TuckDrag { case tuck, restore, stretch }
+
+    /// Two fingers moving on the island: `up` is how far they've travelled
+    /// upwards (negative: down). Up shrinks the island towards the notch,
+    /// down stretches it, rubber-banded, until `endTuckDrag(velocity:)`.
+    /// Returns false when a vertical drag means nothing here.
+    @discardableResult
+    func trackTuckDrag(_ up: CGFloat) -> Bool {
+        guard !dismissing, !screenLocked else { return false }
+        let canTuck = state == .compact && primary != nil
+            || state == .peek && peekActivity != nil
+            || state == .expanded && expandedFocus.map { $0.tab == selectedTab && activities[$0.id] != nil } == true
+        let canRestore = state < .peek && hasMinimized
+        let kind: TuckDrag
+        if up > 0, canTuck { kind = .tuck }
+        else if up < 0, canRestore { kind = .restore }
+        else if up < 0, state == .compact || state == .peek { kind = .stretch }
+        else if tuckDrag != nil { kind = tuckDrag! }
+        else { return false }
+        if tuckDrag == nil {
+            tuckResetTask?.cancel(); tuckResetTask = nil
+            tracePreviewTask?.cancel(); tracePreviewTask = nil
+            cancelMorph()
+            hoverPeekTask?.cancel(); hoverPeekTask = nil
+            idleExpandTask?.cancel(); idleExpandTask = nil
+            switcherOpenTask?.cancel(); switcherOpenTask = nil
+        }
+        tuckDrag = kind
+        let base = targetMetrics
+        var m = base
+        var progress: CGFloat = 0
+        if kind == .tuck, up > 0 {
+            // Eases towards (never past) the notch: the further, the stiffer.
+            progress = 1 - 1 / (1 + up / 110)
+            let idle = layout.idle
+            m.height = base.height + (idle.height - base.height) * progress * 0.7
+            m.width = base.width + (idle.width - base.width) * progress * 0.35
+            m.bottomRadius = base.bottomRadius + (idle.bottomRadius - base.bottomRadius) * progress * 0.7
+        } else if up < 0 {
+            let reach: CGFloat = kind == .restore ? 16 : 6
+            let pull = -up
+            let s = pull * reach / (reach + pull * 0.55)
+            m.height = base.height + s
+            m.width = base.width + s * 1.4
+            m.bottomRadius = base.bottomRadius + s * 0.3
+        }
+        withAnimation(.interactiveSpring(response: 0.16, dampingFraction: 0.9)) {
+            shape = m
+            tuckProgress = progress
+        }
+        // Fingers can leave the panel mid-swipe and their end never reaches
+        // us: settle on our own if the drag goes quiet.
+        tuckDragWatchdog?.cancel()
+        tuckDragWatchdog = after(0.35) { [weak self] in self?.endTuckDrag(up: up, velocity: 0) }
+        return true
+    }
+
+    /// Fingers lifted: commit (tuck away / bring back) if dragged far or
+    /// flicked fast enough, else spring back from where the island is.
+    /// `velocity` is points per second, positive upwards.
+    func endTuckDrag(up: CGFloat, velocity: CGFloat) {
+        guard let kind = tuckDrag else { return }
+        tuckDragWatchdog?.cancel(); tuckDragWatchdog = nil
+        tuckDrag = nil
+        // Where the fingers were heading, not just where they stopped.
+        let projected = up + velocity * 0.12
+        let before = state
+        if kind == .tuck, projected > 60, up > 8 {
+            if state == .expanded { dismissExpanded() } else { dismissPeeked() }
+        } else if kind == .restore, projected < -24, up < -4 {
+            restoreMinimized()
+        }
+        if dismissing || state != before {
+            // Committed: the content is on its way out (or a peek in);
+            // drop the drag fade once that's done.
+            tuckResetTask?.cancel()
+            tuckResetTask = after(0.4) { [weak self] in self?.tuckProgress = 0 }
+        } else {
+            cancelMorph()
+            withAnimation(Motion.wings) {
+                shape = targetMetrics
+                tuckProgress = 0
+            }
+        }
+    }
+
+    var isTuckDragging: Bool { tuckDrag != nil }
 
     /// Notch → compact wings, sides leading, as `go(to:)` grows.
     private func regrow() {
@@ -1213,10 +1450,13 @@ final class IslandController: ObservableObject {
             })
         }
         holdGlassUntilSettled(delay: Motion.openStagger + Motion.glassSettle)
-        if new == .expanded {
+        // Opening and peeking both grow out already glass (the panes are
+        // frame-sized, so they ride the spring): a short peek like the
+        // volume HUD was over before settled glass would have arrived.
+        if Self.glassy(new) {
             withAnimation(.easeOut(duration: 0.25)) { bodyGlass = true }
-            tabGlass = true
         }
+        if new == .expanded { tabGlass = true }
         if new == .compact { armSwitcher(autoExpand: false) }
     }
 

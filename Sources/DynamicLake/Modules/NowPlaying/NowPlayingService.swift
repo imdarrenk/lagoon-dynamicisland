@@ -184,7 +184,24 @@ final class NowPlayingService: ObservableObject {
         stored.artwork = nil  // don't keep megabytes of bytes around
         if stored != snapshot { snapshot = stored }
         updateActivity(for: new)
+        // Tucked away: a new track, or playing again after a pause, brings
+        // the music back out.
+        if new.isPlaying, trackChanged || old?.isPlaying == false {
+            controller?.surface(.nowPlaying)
+        }
 
+    }
+
+    /// The muted players changed: show or hide the current one to match.
+    func applyMutedPlayers() {
+        if let snapshot { updateActivity(for: snapshot) }
+    }
+
+    /// Right-click "Don't Show Music from …".
+    func muteCurrentPlayer() {
+        guard let id = snapshot?.bundleID, !id.isEmpty, !prefs.mutedPlayers.contains(id) else { return }
+        prefs.mutedPlayers.append(id)
+        applyMutedPlayers()
     }
 
     private func processArtwork(_ data: Data, id: String) {
@@ -206,6 +223,13 @@ final class NowPlayingService: ObservableObject {
     /// Playing: the island shows it. Paused: it lingers, then leaves.
     private func updateActivity(for s: NowPlayingSnapshot) {
         guard let controller else { return }
+        // "Don't Show Music from …": that player never takes the island.
+        if prefs.mutedPlayers.contains(s.bundleID) {
+            lingerTask?.cancel()
+            lingerTask = nil
+            controller.remove(.nowPlaying)
+            return
+        }
         if s.isPlaying {
             lingerTask?.cancel()
             lingerTask = nil

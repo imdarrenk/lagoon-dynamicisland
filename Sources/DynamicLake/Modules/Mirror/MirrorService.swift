@@ -16,7 +16,12 @@ final class MirrorService: ObservableObject {
 
     @Published private(set) var access: Access = .unknown
     /// True once frames are flowing (the preview fades in).
-    @Published private(set) var running = false
+    @Published private(set) var running = false {
+        didSet { if running { failed = false } }
+    }
+    /// True once every retry has run out without a frame: the mirror shows
+    /// a restart button in place of the camera glyph.
+    @Published private(set) var failed = false
     /// The last frame, frozen as the island closes (the live Metal view has
     /// to leave before the close), so the picture shrinks away with it.
     @Published private(set) var still: CGImage?
@@ -68,6 +73,7 @@ final class MirrorService: ObservableObject {
     func start() {
         wanted = true
         retries = 0
+        failed = false
         stopTask?.cancel(); stopTask = nil
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
@@ -103,6 +109,7 @@ final class MirrorService: ObservableObject {
         watchdog?.cancel(); watchdog = nil
         wanted = false
         running = false
+        failed = false
         still = nil
         let session = session, frames = frames
         queue.async {
@@ -116,6 +123,7 @@ final class MirrorService: ObservableObject {
         guard access == .granted else { start(); return }
         wanted = true
         retries = 0
+        failed = false
         stopTask?.cancel(); stopTask = nil
         running = false
         let session = session
@@ -189,7 +197,13 @@ final class MirrorService: ObservableObject {
     private var retries = 0
     /// `force` cycles a session that runs but sends no frames.
     private func retry(after delay: TimeInterval, force: Bool = false) {
-        guard retries < 3 else { return }
+        guard retries < 3 else {
+            if wanted, !running {
+                mirrorLog.info("camera gave up after retries")
+                failed = true
+            }
+            return
+        }
         retries += 1
         let session = session, frames = frames
         queue.asyncAfter(deadline: .now() + delay) {
