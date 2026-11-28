@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -255,7 +256,9 @@ private struct ShelfPane: View {
                     Text("30 days").tag(30)
                     Text("Forever").tag(0)
                 }
-                LabeledContent("Shortcut", value: "⌥⌘V")
+                LabeledContent("Shortcut") {
+                    ShortcutRecorder(stored: $prefs.clipboardHotKey)
+                }
                 HStack {
                     Button("Open Clipboard History", action: openHistory)
                     Spacer()
@@ -317,6 +320,77 @@ private struct ShelfPane: View {
 }
 
 /// An app by bundle ID: its icon and name when installed, else the raw ID.
+/// Click to record a new shortcut (Esc cancels); the × removes it.
+private struct ShortcutRecorder: View {
+    @Binding var stored: String
+    private let recording = State(initialValue: false)
+    private let monitor = State<Any?>(initialValue: nil)
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button(action: toggle) {
+                Text(title)
+                    .monospacedDigit()
+                    .foregroundStyle(recording.wrappedValue || shortcut == nil ? .secondary : .primary)
+                    .frame(minWidth: 110)
+            }
+            if shortcut != nil, !recording.wrappedValue {
+                Button {
+                    stored = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Remove Shortcut")
+            } else if shortcut == nil, !recording.wrappedValue {
+                Button {
+                    stored = Shortcut.clipboardDefault.stored
+                } label: {
+                    Image(systemName: "arrow.counterclockwise").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Restore \(Shortcut.clipboardDefault.label)")
+            }
+        }
+        .onDisappear(perform: stop)
+    }
+
+    private var shortcut: Shortcut? { Shortcut(stored: stored) }
+
+    private var title: String {
+        if recording.wrappedValue { return "Type Shortcut…" }
+        return shortcut?.label ?? "None"
+    }
+
+    private func toggle() { recording.wrappedValue ? stop() : start() }
+
+    private func start() {
+        recording.wrappedValue = true
+        NotificationCenter.default.post(name: Shortcut.recordingNotification, object: true)
+        monitor.wrappedValue = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == UInt16(kVK_Escape) {
+                stop()
+                return nil
+            }
+            guard let new = Shortcut(event: event) else {
+                NSSound.beep()
+                return nil
+            }
+            stored = new.stored
+            stop()
+            return nil
+        }
+    }
+
+    private func stop() {
+        guard recording.wrappedValue else { return }
+        if let m = monitor.wrappedValue { NSEvent.removeMonitor(m) }
+        monitor.wrappedValue = nil
+        recording.wrappedValue = false
+        NotificationCenter.default.post(name: Shortcut.recordingNotification, object: false)
+    }
+}
+
 private struct AppRow: View {
     let bundleID: String
 

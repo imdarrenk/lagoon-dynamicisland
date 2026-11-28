@@ -230,6 +230,8 @@ struct AgentPeekView: View {
 /// steps, and any other sessions listed beside it.
 struct AgentTabView: View {
     @ObservedObject var service: AgentService
+    /// Go to the app a session runs in (by bundle ID).
+    var onOpen: (String?) -> Void = { _ in }
 
     var body: some View {
         let focus = service.focus
@@ -237,21 +239,86 @@ struct AgentTabView: View {
         Group {
             if let focus {
                 HStack(alignment: .top, spacing: 14) {
-                    AgentSessionDetail(session: focus, others: 0, stepLimit: 4)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    openable(focus.host) {
+                        AgentSessionDetail(session: focus, others: 0, stepLimit: 4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     if !others.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
-                            ForEach(others.prefix(4)) { row($0) }
+                            ForEach(others.prefix(4)) { s in openable(s.host) { row(s) } }
                         }
                         .frame(width: 150, alignment: .leading)
                     }
                 }
+            } else if !service.recent.isEmpty {
+                recentList
             } else {
                 empty
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(Motion.small, value: service.sessions)
+        .animation(Motion.small, value: service.recent)
+    }
+
+    /// A card that takes you to its session's app, when that's known.
+    @ViewBuilder
+    private func openable<Content: View>(_ host: String?, @ViewBuilder _ content: () -> Content) -> some View {
+        if let host {
+            Button { onOpen(host) } label: { content().contentShape(Rectangle()) }
+                .buttonStyle(PressDim())
+                .help("Go to session")
+        } else {
+            content()
+        }
+    }
+
+    /// Nothing running: the latest finished turns, one per session.
+    private var recentList: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Recent")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.45))
+                .padding(.leading, 2)
+                .frame(height: 14)
+            ForEach(service.recent.prefix(3)) { run in
+                openable(run.host) { recentRow(run) }
+            }
+        }
+    }
+
+    private func recentRow(_ run: AgentRun) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: run.interrupted ? "stop.circle.fill" : "checkmark.circle.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(run.interrupted ? Color.white.opacity(0.4) : Color.green.opacity(0.85))
+                .frame(width: 18)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(run.project)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                Text(run.prompt ?? "\(run.steps) step\(run.steps == 1 ? "" : "s")")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .truncationMode(.tail)
+            }
+            .lineLimit(1)
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(run.end, format: .relative(presentation: .numeric, unitsStyle: .abbreviated))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.55))
+                Text(elapsed(run.start, run.end))
+                    .font(.system(size: 10.5).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.35))
+            }
+            .lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 40)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(0.06)))
+        .accessibilityElement(children: .combine)
     }
 
     private func row(_ s: AgentSession) -> some View {

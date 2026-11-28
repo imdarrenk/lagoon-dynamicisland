@@ -109,7 +109,12 @@ struct DrivesTabView: View {
     var body: some View {
         ScrollView(.vertical) {
             VStack(spacing: 8) {
-                ForEach(service.drives) { DriveCard(service: service, drive: $0) }
+                ForEach(service.drives) { d in
+                    DriveCard(service: service, drive: d) {
+                        service.open(d)
+                        controller.collapse()
+                    }
+                }
             }
             // The island fits the cards (and grows when "In use by" opens).
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
@@ -132,6 +137,8 @@ struct DrivesTabView: View {
 private struct DriveCard: View {
     @ObservedObject var service: DrivesService
     let drive: DriveInfo
+    /// Clicking the drive (icon, name, capacity) opens it in Finder.
+    let onOpen: () -> Void
     /// Force Eject asks for a second click. `@State` is a macro, unavailable
     /// with the Command Line Tools.
     private let armed = State(initialValue: false)
@@ -141,6 +148,19 @@ private struct DriveCard: View {
         let blockers = service.blockers[drive.id] ?? []
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
+                Button(action: onOpen) { info }
+                    .buttonStyle(PressDim())
+                    .help("Open in Finder")
+                ejectButton(state)
+            }
+            usage(state, blockers)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.06)))
+    }
+
+    private var info: some View {
+        HStack(spacing: 12) {
                 Image(systemName: drive.symbol)
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(driveBlue)
@@ -160,12 +180,8 @@ private struct DriveCard: View {
                     }
                     CapacityBar(fraction: drive.fraction)
                 }
-                ejectButton(state)
-            }
-            usage(state, blockers)
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.06)))
+        .contentShape(Rectangle())
     }
 
     private func ejectButton(_ state: DrivesService.EjectState) -> some View {
@@ -303,6 +319,17 @@ private struct DriveCard: View {
 
 /// A side-to-side shake, three swings that die away, played once each
 /// time `travel` goes up by one.
+/// Dims and settles a touch on press, at once (feedback on the press).
+/// Press feedback for a whole card: dims and gives a little.
+struct PressDim: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.6 : 1)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+    }
+}
+
 private struct Shake: GeometryEffect {
     var travel: CGFloat
     var animatableData: CGFloat {

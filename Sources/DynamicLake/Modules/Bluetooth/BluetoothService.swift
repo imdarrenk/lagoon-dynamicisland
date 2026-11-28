@@ -164,7 +164,7 @@ final class BluetoothService: NSObject, ObservableObject, CBCentralManagerDelega
                 disconnectNotes[address] = device.register(forDisconnectNotification: self,
                                                            selector: #selector(deviceDisconnected(_:device:)))
             }
-            guard shouldAnnounce(address) else { return }
+            guard Self.isAccessory(device), shouldAnnounce(address) else { return }
             var info = BluetoothDeviceInfo(address: address, name: device.name ?? "Bluetooth Device",
                                            art: DeviceCatalog.art(for: device))
             info.battery = Self.battery(for: device)
@@ -192,11 +192,21 @@ final class BluetoothService: NSObject, ObservableObject, CBCentralManagerDelega
         do {
             guard let address = device.addressString else { return }
             disconnectNotes.removeValue(forKey: address)?.unregister()
-            guard shouldAnnounce(address) else { return }
+            guard Self.isAccessory(device), shouldAnnounce(address) else { return }
             var info = BluetoothDeviceInfo(address: address, name: device.name ?? "Bluetooth Device",
                                            art: DeviceCatalog.art(for: device))
             if self.device?.address == address { info.battery = self.device?.battery ?? .init() }
             announce(info, .disconnected)
+        }
+    }
+
+    /// Clicking the device: disconnect it, or connect it again.
+    func toggleConnection() {
+        guard let address = device?.address else { return }
+        let linked = event.isLinked
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard let d = IOBluetoothDevice(addressString: address) else { return }
+            if linked { d.closeConnection() } else { d.openConnection() }
         }
     }
 
@@ -226,6 +236,20 @@ final class BluetoothService: NSObject, ObservableObject, CBCentralManagerDelega
                 }
             }
         }
+    }
+
+    /// Only things you put on or plug in: headphones, speakers, keyboards,
+    /// mice, controllers. Phones, iPads and other Macs link up in the
+    /// background for Handoff, Instant Hotspot and AirDrop, and those
+    /// links come and go without you doing anything.
+    private nonisolated static func isAccessory(_ device: IOBluetoothDevice) -> Bool {
+        let major = device.deviceClassMajor
+        if major == UInt32(kBluetoothDeviceClassMajorPhone)
+            || major == UInt32(kBluetoothDeviceClassMajorComputer) { return false }
+        let name = (device.name ?? "").lowercased()
+        let continuity = ["iphone", "ipad", "ipod", "macbook", "imac", "mac mini", "mac studio",
+                          "mac pro", "apple watch", "vision pro"]
+        return !continuity.contains { name.contains($0) }
     }
 
     private func shouldAnnounce(_ address: String) -> Bool {

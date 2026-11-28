@@ -1,10 +1,11 @@
 import SwiftUI
 
 extension BatteryInfo {
+    /// Low Power Mode wins over every other state, as in Control Center.
     var tint: Color {
+        if lowPowerMode { return .yellow }
         if isPluggedIn { return .green }
         if percent <= 20 { return .red }
-        if lowPowerMode { return .yellow }
         return .white
     }
 }
@@ -62,7 +63,7 @@ struct BatteryPeekView: View {
         VStack(spacing: 0) {
             Color.clear.frame(height: layout.notch.height)
             HStack(spacing: 12) {
-                BatteryGlyph(fraction: shown.wrappedValue, tint: low ? .red : info.tint,
+                BatteryGlyph(fraction: shown.wrappedValue, tint: low && !info.lowPowerMode ? .red : info.tint,
                              bolt: info.isPluggedIn, width: 34, trigger: battery.eventSerial)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(headline)
@@ -76,7 +77,7 @@ struct BatteryPeekView: View {
                 Spacer(minLength: 8)
                 Text("\(info.percent)%")
                     .font(.system(size: 17, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(low ? .red : info.tint)
+                    .foregroundStyle(low && !info.lowPowerMode ? .red : info.tint)
                     .contentTransition(.numericText(value: Double(info.percent)))
             }
             .padding(.horizontal, layout.peek.bottomRadius * 0.8)
@@ -120,7 +121,7 @@ struct BatteryCompactView: View {
     var body: some View {
         let info = battery.info
         let full = battery.event == .full
-        let tint: Color = full || info.isPluggedIn ? .green : info.percent <= 20 ? .red : .white
+        let tint: Color = info.lowPowerMode ? .yellow : full || info.isPluggedIn ? .green : info.percent <= 20 ? .red : .white
         WingsView(layout: layout, wide: true) {
             BatteryGlyph(fraction: info.fraction, tint: tint == .white ? .white.opacity(0.9) : tint,
                          bolt: info.isPluggedIn, width: 28, trigger: battery.eventSerial)

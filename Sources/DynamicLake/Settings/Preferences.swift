@@ -61,6 +61,8 @@ final class Preferences: ObservableObject {
     @Published var lidKeepAwake: Bool { didSet { defaults.set(lidKeepAwake, forKey: Keys.lidKeepAwake) } }
     /// Which `LidChime` plays when the lid closes.
     @Published var lidChime: String { didSet { defaults.set(lidChime, forKey: Keys.lidChime) } }
+    /// Clipboard history shortcut (`Shortcut.stored`); empty = none.
+    @Published var clipboardHotKey: String { didSet { defaults.set(clipboardHotKey, forKey: Keys.clipboardHotKey) } }
     @Published var hapticsEnabled: Bool { didSet { defaults.set(hapticsEnabled, forKey: Keys.hapticsEnabled) } }
     /// Blur and dim the rest of the screen while the island is expanded.
     @Published var backdropBlur: Bool { didSet { defaults.set(backdropBlur, forKey: Keys.backdropBlur) } }
@@ -98,6 +100,7 @@ final class Preferences: ObservableObject {
         static let agentsEnabled = "agentsEnabled"
         static let lidKeepAwake = "lidKeepAwake"
         static let lidChime = "lidChime"
+        static let clipboardHotKey = "clipboardHotKey"
         static let hapticsEnabled = "hapticsEnabled"
         static let backdropBlur = "backdropBlur"
         static let shelfDropEnabled = "shelfDropEnabled"
@@ -139,6 +142,7 @@ final class Preferences: ObservableObject {
             Keys.agentsEnabled: true,
             Keys.lidKeepAwake: true,
             Keys.lidChime: "sonar",
+            Keys.clipboardHotKey: Shortcut.clipboardDefault.stored,
             Keys.hapticsEnabled: true,
             Keys.backdropBlur: true,
             Keys.hoverDelay: 0.08,
@@ -177,6 +181,7 @@ final class Preferences: ObservableObject {
         agentsEnabled = defaults.bool(forKey: Keys.agentsEnabled)
         lidKeepAwake = defaults.bool(forKey: Keys.lidKeepAwake)
         lidChime = defaults.string(forKey: Keys.lidChime) ?? "sonar"
+        clipboardHotKey = defaults.string(forKey: Keys.clipboardHotKey) ?? Shortcut.clipboardDefault.stored
         hapticsEnabled = defaults.bool(forKey: Keys.hapticsEnabled)
         backdropBlur = defaults.bool(forKey: Keys.backdropBlur)
         displayID = UInt32(truncatingIfNeeded: defaults.integer(forKey: Keys.displayID))

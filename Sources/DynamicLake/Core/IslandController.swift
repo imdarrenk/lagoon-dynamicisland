@@ -19,6 +19,8 @@ enum IslandState: Int, Comparable {
 
 enum IslandTab: String, CaseIterable, Identifiable {
     case mirror, nowPlaying, shelf, calendar, drives, agents
+    /// Live tabs: in the bar only while their activity is running.
+    case battery, device, download
     var id: String { rawValue }
 
     var symbol: String {
@@ -29,6 +31,9 @@ enum IslandTab: String, CaseIterable, Identifiable {
         case .calendar: "calendar"
         case .drives: "externaldrive"
         case .agents: "asterisk"
+        case .battery: "battery.75percent"
+        case .device: "headphones"
+        case .download: "arrow.down.circle"
         }
     }
 
@@ -40,6 +45,9 @@ enum IslandTab: String, CaseIterable, Identifiable {
         case .calendar: "Calendar"
         case .drives: "Drives"
         case .agents: "Claude Code"
+        case .battery: "Battery"
+        case .device: "Bluetooth"
+        case .download: "Downloads"
         }
     }
 }
@@ -174,9 +182,16 @@ struct IslandLayout: Equatable {
     /// Expanded on the Claude Code tab: as tall as the focus session's
     /// steps (up to 4) or the list of other sessions, whichever is taller.
     var expandedAgent: IslandMetrics {
-        // Nothing running: just the empty message, at Calendar's size.
-        guard agentActive else { return expandedCalendar }
         var m = expanded
+        // Nothing running: the latest finished runs under a "Recent"
+        // heading, or just the empty message at Calendar's size.
+        guard agentActive else {
+            guard agentRecent > 0 else { return expandedCalendar }
+            let r = CGFloat(agentRecent)
+            m.height = min(expandedContentTop + 20 + r * 40 + (r - 1) * 6 + expandedBottomInset + 4,
+                           expanded.height)
+            return m
+        }
         let steps = CGFloat(agentRows)
         let detail = 32 + (steps > 0 ? 8 + steps * 20 - 5 : 0)
         let others = CGFloat(agentOthers)
@@ -190,16 +205,33 @@ struct IslandLayout: Equatable {
         return m
     }
     var agentOthers = 0
+    /// Rows in the "Recent" list shown while nothing runs (0–3).
+    var agentRecent = 0
 
     /// Expanded on the Drives tab: as tall as its cards (measured), up to
     /// the usual height, past which the list scrolls.
     var expandedDrives: IslandMetrics {
         var m = expanded
         let content = drivesContent > 0 ? drivesContent : 80
-        m.height = min((expandedContentTop + content + expandedBottomInset + 10).rounded(), expanded.height)
+        // The cards sit as far from the bottom edge as from the sides.
+        m.height = min((expandedContentTop + content + expandedInset).rounded(), expanded.height)
         return m
     }
     var drivesContent: CGFloat = 0
+    /// Opened on the lock screen: just the padlock panel.
+    var expandedLocked: IslandMetrics {
+        var m = expandedCalendar
+        // One 40pt row, with the same insets as every tab.
+        m.height = min((expandedContentTop + 40 + expandedBottomInset).rounded(), expanded.height)
+        return m
+    }
+    /// The battery, device and download tabs.
+    var expandedActivity: IslandMetrics {
+        var m = expandedCalendar
+        // A 44pt row, then a row of buttons.
+        m.height = min((expandedContentTop + 44 + 14 + 28 + expandedBottomInset).rounded(), expanded.height)
+        return m
+    }
     /// A session to show (otherwise the tab shows its empty state).
     var agentActive = false
 
@@ -207,7 +239,17 @@ struct IslandLayout: Equatable {
     var tabBarSize: CGSize { CGSize(width: CGFloat(tabs.count) * 48 + 8, height: 42) }
 
     /// Tabs in the pill: Drives only while a drive is attached.
-    var tabs: [IslandTab] { IslandTab.allCases.filter { $0 != .drives || showDrives } }
+    var tabs: [IslandTab] {
+        IslandTab.allCases.filter {
+            switch $0 {
+            case .drives: showDrives
+            case .battery, .device, .download: liveTabs.contains($0)
+            default: true
+            }
+        }
+    }
+    /// Battery / device / download tabs, picked as the island opens.
+    var liveTabs: Set<IslandTab> = []
     var showDrives = false
     var tabBarGap: CGFloat { 10 }
 
@@ -362,6 +404,13 @@ final class IslandController: ObservableObject {
     @Published private(set) var dismissing = false
     /// Takeover "squish" (x, y scale), springs back to 1.
     @Published private(set) var squish = CGSize(width: 1, height: 1)
+    /// Sideways stretch (points, + right) while two fingers pull the open
+    /// island between tabs; springs back on release or when a tab switches.
+    @Published private(set) var tabPull: CGFloat = 0
+    /// Which way the last tab switch went (+1: towards the Shelf), so the
+    /// content can be pulled in from that side.
+    @Published private(set) var tabDirection: CGFloat = 0
+    private var tabPullWatchdog: Task<Void, Never>?
 
     private(set) var layout: IslandLayout
     private let prefs = Preferences.shared
@@ -448,10 +497,12 @@ final class IslandController: ObservableObject {
         withAnimation(Motion.wings) { shape = targetMetrics }
     }
 
-    func setAgentRows(_ n: Int, others: Int = 0, active: Bool = true) {
-        let n = min(max(n, 0), 4), o = min(max(others, 0), 4)
-        guard n != layout.agentRows || o != layout.agentOthers || active != layout.agentActive else { return }
+    func setAgentRows(_ n: Int, others: Int = 0, active: Bool = true, recent: Int = 0) {
+        let n = min(max(n, 0), 4), o = min(max(others, 0), 4), r = min(max(recent, 0), 3)
+        guard n != layout.agentRows || o != layout.agentOthers || active != layout.agentActive
+                || r != layout.agentRecent else { return }
         objectWillChange.send()
+        layout.agentRecent = r
         layout.agentRows = n
         layout.agentOthers = o
         layout.agentActive = active
@@ -483,6 +534,8 @@ final class IslandController: ObservableObject {
         else if state == .compact, primary?.wideWings == true { base = layout.compactWide }
         else if state == .peek, peekActivity == .device || peekActivity == .drive { base = layout.peekDevice }
         else if state == .peek, peekActivity == .agent { base = layout.peekAgent }
+        else if state == .expanded, showsLockPanel { base = layout.expandedLocked }
+        else if state == .expanded, [.battery, .device, .download].contains(selectedTab) { base = layout.expandedActivity }
         else if state == .expanded, selectedTab == .mirror { base = layout.expandedMirror }
         else if state == .expanded, selectedTab == .nowPlaying { base = layout.expandedMusic }
         else if state == .expanded, selectedTab == .calendar { base = layout.expandedCalendar }
@@ -501,6 +554,14 @@ final class IslandController: ObservableObject {
     private func canPeek(_ a: Activity?) -> Bool {
         guard let a else { return false }
         return a.priority > .ambient && a.id != .hud && a.id != .unlock
+    }
+
+    /// Clicking an activity's peek does this instead of opening the island
+    /// (return false to open as usual).
+    private var peekTapActions: [ActivityID: () -> Bool] = [:]
+
+    func setPeekTapAction(_ id: ActivityID, _ action: @escaping () -> Bool) {
+        peekTapActions[id] = action
     }
 
     func setDismissAction(_ id: ActivityID, _ action: @escaping () -> Void) {
@@ -696,20 +757,32 @@ final class IslandController: ObservableObject {
 
     // MARK: Intents
 
-    /// Lock screen up: the island shows the padlock and nothing opens,
-    /// so no music, calendar or Shelf content shows to whoever is there.
-    private(set) var screenLocked = false
+    /// Lock screen up: the island shows the padlock and nothing opens by
+    /// itself. Hovering opens it onto a locked panel only, so no music,
+    /// calendar or Shelf content shows to whoever is there.
+    @Published private(set) var screenLocked = false
+    /// Just unlocked: the open island shows the padlock sprung open rather
+    /// than a tab, until it closes.
+    @Published private(set) var unlockedPanel = false
+    /// The locked or unlocked padlock panel stands in for the tabs.
+    var showsLockPanel: Bool { screenLocked || unlockedPanel }
 
     func setScreenLocked(_ on: Bool) {
         screenLocked = on
-        guard on else { return }
+        guard on else {
+            // Unlocked while open: the padlock springs open in place.
+            if state == .expanded {
+                withAnimation(Motion.bouncy) { unlockedPanel = true }
+            }
+            return
+        }
         pointerMoved(inside: false)
         withAnimation(Motion.small) { isHovering = false }
         collapse()
     }
 
     func expand() {
-        guard state != .expanded, !screenLocked else { return }
+        guard state != .expanded, !screenLocked || pointerInside else { return }
         peekTask?.cancel()
         // Opened from a tucked activity's preview: it's back.
         if let id = previewing {
@@ -733,12 +806,23 @@ final class IslandController: ObservableObject {
             }
         }
         let source: ActivityID? = state == .drop ? nil : state == .peek ? peekActivity : primary?.id
+        // Live tabs: whatever's running now, and the one it opened from.
+        var live: Set<IslandTab> = []
+        if isActive(.battery) { live.insert(.battery) }
+        if isActive(.device) { live.insert(.device) }
+        if isActive(.download) { live.insert(.download) }
+        if let source, let t = Self.liveTab(for: source) { live.insert(t) }
+        if live != layout.liveTabs { objectWillChange.send(); layout.liveTabs = live }
+        if Self.liveTab(for: selectedTab) && !live.contains(selectedTab) { selectedTab = .nowPlaying }
+        if peekTab == nil, let source { peekTab = Self.liveTab(for: source) }
         if state == .drop {
             selectedTab = .shelf
         } else if let tab = peekTab ?? primary.flatMap(Self.tab(for:)) {
             selectedTab = tab
         }
-        expandObservers.forEach { $0(source) }
+        // Opened during the unlock flourish: the unlocked padlock panel.
+        unlockedPanel = !screenLocked && isActive(.unlock)
+        if !showsLockPanel { expandObservers.forEach { $0(source) } }
         go(to: .expanded)
         Haptics.heavy()
     }
@@ -800,6 +884,13 @@ final class IslandController: ObservableObject {
             restore(id)
             return
         }
+        // A peek with its own click (a drive: open it in Finder).
+        if state == .peek, let id = peekActivity, peekTapActions[id]?() == true {
+            peekTask?.cancel()
+            peekTask = nil
+            collapse()
+            return
+        }
         if state != .expanded { expand() }
     }
 
@@ -846,6 +937,10 @@ final class IslandController: ObservableObject {
 
     func selectTab(_ tab: IslandTab, byClick: Bool = false) {
         guard tab != selectedTab else { return }
+        if byClick, let i = layout.tabs.firstIndex(of: selectedTab),
+           let j = layout.tabs.firstIndex(of: tab) {
+            pulseTabPull(j > i ? 1 : -1)
+        }
         if byClick {
             var m = clickHoldMetrics ?? targetMetrics
             m.width = max(m.width, targetMetrics.width)
@@ -854,7 +949,21 @@ final class IslandController: ObservableObject {
         } else {
             clickHoldMetrics = nil
         }
-        withAnimation(Motion.small) { selectedTab = tab }
+        let dir: CGFloat = {
+            guard let i = layout.tabs.firstIndex(of: selectedTab),
+                  let j = layout.tabs.firstIndex(of: tab) else { return 0 }
+            return j > i ? 1 : -1
+        }()
+        // The outgoing tab keeps the transition it last rendered with, so a
+        // new direction has to land a frame before the switch itself.
+        if dir != tabDirection {
+            tabDirection = dir
+            DispatchQueue.main.async { [weak self] in
+                withAnimation(Motion.small) { self?.selectedTab = tab }
+            }
+        } else {
+            withAnimation(Motion.small) { selectedTab = tab }
+        }
     }
 
     /// Two-finger swipe: the next/previous tab, stopping at the ends.
@@ -865,6 +974,35 @@ final class IslandController: ObservableObject {
         guard all.indices.contains(j) else { return }
         selectTab(all[j])
         Haptics.tap()
+        // The stretch lets go as the tab gives way: a short elastic snap
+        // back, before the next stretch of the same swipe takes hold.
+        releaseTabPull()
+    }
+
+    /// Two fingers moving sideways on the open island: it stretches after
+    /// them, rubber-banded, so a swipe short of a switch (or past the last
+    /// tab) still answers. `dx` is finger travel, positive to the right.
+    func trackTabPull(_ dx: CGFloat) {
+        guard state == .expanded, !Motion.reduceMotion else { return }
+        let d: CGFloat = 14, c: CGFloat = 0.55
+        let s = dx * d * c / (d + c * abs(dx))
+        withAnimation(.interactiveSpring(response: 0.16, dampingFraction: 0.9)) { tabPull = s }
+        tabPullWatchdog?.cancel()
+        tabPullWatchdog = after(0.35) { [weak self] in self?.releaseTabPull() }
+    }
+
+    func releaseTabPull() {
+        tabPullWatchdog?.cancel(); tabPullWatchdog = nil
+        guard tabPull != 0 else { return }
+        withAnimation(Motion.bouncy) { tabPull = 0 }
+    }
+
+    /// A clicked tab tugs the island briefly towards it.
+    private func pulseTabPull(_ dir: CGFloat) {
+        guard state == .expanded, !Motion.reduceMotion else { return }
+        withAnimation(.easeOut(duration: 0.09)) { tabPull = dir * 6 }
+        tabPullWatchdog?.cancel()
+        tabPullWatchdog = after(0.09) { [weak self] in self?.releaseTabPull() }
     }
 
     /// Two-finger swipe in the hover switcher: the next/previous ongoing
@@ -1256,13 +1394,26 @@ final class IslandController: ObservableObject {
         case .shelf: .shelf
         case .agent: .agents
         case .drive: .drives
-        case .demoAlert, .hud, .battery, .batteryWing, .device, .download, .unlock: nil
+        case .battery, .batteryWing, .device, .download: liveTab(for: activity.id)
+        case .demoAlert, .hud, .unlock: nil
         }
+    }
+
+    private static func liveTab(for id: ActivityID) -> IslandTab? {
+        switch id {
+        case .battery, .batteryWing: .battery
+        case .device: .device
+        case .download: .download
+        default: nil
+        }
+    }
+
+    private static func liveTab(for tab: IslandTab) -> Bool {
+        tab == .battery || tab == .device || tab == .download
     }
 
     /// Called by the window manager on every relevant pointer move.
     func pointerMoved(inside: Bool) {
-        let inside = inside && !screenLocked
         guard inside != pointerInside else { return }
         pointerInside = inside
 
@@ -1281,10 +1432,10 @@ final class IslandController: ObservableObject {
                 if self.state == .compact, self.canPeek(self.primary) {
                     self.armSwitcher()
                 } else if self.state == .peek,
-                          [.battery, .device, .hud].contains(self.peekActivity) {
-                    // Hovering a charging / device / volume peek holds it
-                    // (the volume one turns into a slider) instead of
-                    // expanding to the music.
+                          [.battery, .device, .hud, .drive].contains(self.peekActivity) {
+                    // Hovering a charging / device / volume / drive peek
+                    // holds it (the volume one turns into a slider; a click
+                    // on the drive one opens it) instead of expanding.
                     self.peekTask?.cancel()
                     self.peekTask = nil
                 } else if self.prefs.expandOnHover, self.state == .idle {
@@ -1378,6 +1529,7 @@ final class IslandController: ObservableObject {
         cancelMorph()
         pendingClose?.cancel()
         pendingClose = nil
+        if new != .expanded { unlockedPanel = false }
         // Leaving the expanded island: the outgoing content is frozen as it
         // was and blurred, and live glass (or the camera) inside that blur
         // renders as a flat grey slab. Swap the glass for its stand-ins

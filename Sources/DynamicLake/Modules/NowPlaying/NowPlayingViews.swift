@@ -154,7 +154,9 @@ struct FlyingArtwork: View {
             let p = l.expandedInset + l.nowPlayingSideInset, s = l.expandedArtSize
             return Slot(x: -controller.expandedWidth / 2 + p + s / 2, top: l.expandedContentTop, size: s,
                         corner: 14,
-                        visible: controller.selectedTab == .nowPlaying, raised: true)
+                        // The lock panel takes over the expanded island.
+                        visible: controller.selectedTab == .nowPlaying && !controller.showsLockPanel,
+                        raised: true)
         }
     }
 
@@ -218,7 +220,7 @@ struct FlyingVisualiser: View {
             let p = l.expandedInset + l.nowPlayingSideInset
             return Slot(x: controller.expandedWidth / 2 - p - 13,
                         y: l.expandedContentTop + l.expandedArtSize / 2, height: Self.baseHeight,
-                        visible: controller.selectedTab == .nowPlaying)
+                        visible: controller.selectedTab == .nowPlaying && !controller.showsLockPanel)
         }
     }
 

@@ -15,6 +15,7 @@ final class IslandWindowManager {
     private var observers: [NSObjectProtocol] = []
     private var refreshTask: Task<Void, Never>?
     private var hotKey: HotKey?
+    private var hotKeySink: Any?
     private var stateSink: Any?
     /// Lifts the island over the lock screen while the Mac is locked.
     private lazy var lockSpace = LockScreenSpace()
@@ -42,6 +43,12 @@ final class IslandWindowManager {
     private var swipeTime: TimeInterval = 0
     private var onTrace = false
     private var swipeScroller: NSScrollView?
+    /// Where the island's sideways pull is measured from. After a tab
+    /// switch it re-anchors, and pulling resumes only once the fingers have
+    /// clearly moved on (not from leftover drift with the fingers at rest).
+    private var pullAnchor: CGFloat = 0
+    private var pullArmed = true
+    private var pullStepTime: TimeInterval = 0
     private var swipeScrollerOrigin: CGPoint = .zero
 
     init() {
@@ -65,18 +72,28 @@ final class IslandWindowManager {
             if locked {
                 self.reposition()
                 self.lockSpace?.hold(panel)
+                self.startLockPointerPoll()
             } else {
                 self.lockSpace?.release(panel)
+                // The pointer may already rest on the notch: pick it up.
+                self.pointerMoved()
             }
         }
         modules.shelfUI.wantsKeyboard = { [weak self] in self?.focusSearch() }
         modules.calendar.takeKeyboard = { [weak self] in self?.takeKeyboard() }
         modules.calendar.releaseKeyboard = { [weak self] in self?.relinquishKey() }
-        // ⌥⌘V: clipboard history in the island.
-        hotKey = HotKey(keyCode: kVK_ANSI_V, modifiers: cmdKey | optionKey) { [weak self] in
-            MainActor.assumeIsolated { self?.openClipboardHistory() }
+        // Clipboard history shortcut (⌥⌘V unless changed in Settings).
+        hotKeySink = prefs.$clipboardHotKey.removeDuplicates().sink { [weak self] stored in
+            MainActor.assumeIsolated { self?.registerHotKey(stored) }
         }
-        islandLog.info("hotkey ⌥⌘V \(self.hotKey == nil ? "FAILED" : "registered", privacy: .public)")
+        observers.append(NotificationCenter.default.addObserver(
+            forName: Shortcut.recordingNotification, object: nil, queue: .main) { [weak self] note in
+            let recording = note.object as? Bool ?? false
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if recording { self.hotKey = nil } else { self.registerHotKey(self.prefs.clipboardHotKey) }
+            }
+        })
         stateSink = controller.$state.removeDuplicates().sink { [weak self] state in
             MainActor.assumeIsolated {
                 if state != .expanded { self?.relinquishKey() }
@@ -202,6 +219,7 @@ final class IslandWindowManager {
         // Fingers lifted: the island commits or springs back.
         if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
             if controller.isTuckDragging { controller.endTuckDrag(up: swipeUp, velocity: swipeVelocity) }
+            controller.releaseTabPull()
             return
         }
         guard let panel, event.window === panel,
@@ -215,6 +233,7 @@ final class IslandWindowManager {
         if event.phase.contains(.began) {
             swipeDX = 0; swipeDY = 0; swipeDone = false; swipeLastStep = 0
             swipeAxis = 0; swipeUp = 0; swipeVelocity = 0; swipeTime = event.timestamp
+            pullAnchor = 0; pullArmed = true
             // A horizontally scrolling area under the fingers (the Shelf row)
             // gets the swipe first; tabs switch only if it didn't move.
             swipeScroller = horizontalScroller(at: event.locationInWindow, in: panel)
@@ -250,6 +269,25 @@ final class IslandWindowManager {
         // longer stretch per extra tab, so a long swipe jumps several but a
         // normal one never skips by accident. A reversal counts from the turn.
         guard canStepTabs else { return }
+        // The open island stretches after the fingers (unless the Shelf
+        // row under them is the one scrolling). Deltas follow natural
+        // scrolling; flip them to finger direction.
+        let shelfScrolled = swipeScroller.map { $0.contentView.bounds.origin != swipeScrollerOrigin } ?? false
+        if controller.state == .expanded {
+            if shelfScrolled { controller.releaseTabPull() }
+            else {
+                var travel = swipeDX - pullAnchor
+                if !pullArmed {
+                    // The swipe's own slowing-down right after a switch
+                    // doesn't count; only fresh movement does.
+                    if event.timestamp - pullStepTime < 0.25 { pullAnchor = swipeDX }
+                    else if abs(travel) > 10 { pullArmed = true; pullAnchor += travel > 0 ? 10 : -10 }
+                    else if abs(event.scrollingDeltaX) < 0.5 { pullAnchor = swipeDX }   // at rest: follow the drift
+                    travel = swipeDX - pullAnchor
+                }
+                if pullArmed { controller.trackTabPull(event.isDirectionInvertedFromDevice ? travel : -travel) }
+            }
+        }
         // Fingers left go back towards Mirror, right on towards the Shelf.
         let dir = swipeDX < 0 ? -1 : 1
         let threshold: CGFloat = swipeLastStep == dir ? 170 : 75
@@ -261,6 +299,7 @@ final class IslandWindowManager {
         let step = dir
         swipeLastStep = step
         swipeDX = 0; swipeDY = 0
+        pullAnchor = 0; pullArmed = false; pullStepTime = event.timestamp
         if controller.state == .expanded { controller.stepTab(by: step) } else { controller.stepActivity(by: step) }
     }
 
@@ -402,6 +441,38 @@ final class IslandWindowManager {
         let p = NSEvent.mouseLocation
         let local = CGPoint(x: p.x - panel.frame.minX, y: panel.frame.maxY - p.y)
         return controller.traceRect(canvasWidth: panel.frame.width).insetBy(dx: -6, dy: -4).contains(local)
+    }
+
+    private func registerHotKey(_ stored: String) {
+        hotKey = nil
+        guard let shortcut = Shortcut(stored: stored) else {
+            islandLog.info("hotkey none")
+            return
+        }
+        hotKey = HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers) { [weak self] in
+            MainActor.assumeIsolated { self?.openClipboardHistory() }
+        }
+        islandLog.info("hotkey \(shortcut.label, privacy: .public) \(self.hotKey == nil ? "FAILED" : "registered", privacy: .public)")
+    }
+
+    /// Mouse monitors aren't fed while the lock screen owns the pointer, so
+    /// poll the location (10 Hz, only while locked) to keep hover working.
+    private var lockPoll: Timer?
+
+    private func startLockPointerPoll() {
+        lockPoll?.invalidate()
+        lockPoll = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                guard self.modules.unlock.locked else {
+                    self.lockPoll?.invalidate()
+                    self.lockPoll = nil
+                    self.pointerMoved()
+                    return
+                }
+                self.pointerMoved()
+            }
+        }
     }
 
     private func pointerMoved() {

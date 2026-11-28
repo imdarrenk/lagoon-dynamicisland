@@ -83,7 +83,9 @@ extension AnyTransition {
     /// shows on its own.
     static func mirrorClose(scale: CGFloat) -> AnyTransition {
         .asymmetric(
-            insertion: .islandContent,
+            // Full size from the start: the opening shape's mask reveals
+            // it, so no black body shows beneath or beside the picture.
+            insertion: .opacity.animation(Motion.reduceMotion ? Motion.crossFade : .easeOut(duration: 0.18)),
             removal: .modifier(
                 active: ShrinkIntoNotch(visible: false, scale: scale),
                 identity: ShrinkIntoNotch(visible: true, scale: scale)
@@ -108,7 +110,30 @@ extension AnyTransition {
     }
 
     /// Switching between tabs inside the expanded island.
-    static var tabContent: AnyTransition {
+    static var tabContent: AnyTransition { tabContent(direction: 0) }
+
+    /// Into and out of the mirror tab: a plain fade, the picture held at
+    /// the island's full size.
+    static var mirrorTab: AnyTransition {
+        .asymmetric(insertion: .opacity.animation(Motion.small.delay(0.04)),
+                    removal: .opacity.animation(Motion.contentOut))
+    }
+
+    /// Tab switch with a direction (+1: on to the next tab): the new tab is
+    /// pulled in from the side it lives on, the old one is drawn out the
+    /// other way.
+    static func tabContent(direction dir: CGFloat) -> AnyTransition {
+        let d: CGFloat = Motion.reduceMotion ? 0 : 26 * dir
+        let fade = AnyTransition.modifier(
+            active: BlurScaleModifier(visible: false, scale: 0.96, blur: 6, anchor: .center),
+            identity: BlurScaleModifier(visible: true, scale: 0.96, blur: 6, anchor: .center))
+        guard d != 0 else { return tabContentStill }
+        return .asymmetric(
+            insertion: fade.combined(with: .offset(x: d)).animation(Motion.small.delay(0.04)),
+            removal: fade.combined(with: .offset(x: -d)).animation(Motion.contentOut))
+    }
+
+    private static var tabContentStill: AnyTransition {
         .asymmetric(
             insertion: .modifier(
                 active: BlurScaleModifier(visible: false, scale: 0.96, blur: 6, anchor: .center),

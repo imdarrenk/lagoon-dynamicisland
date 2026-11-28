@@ -55,7 +55,8 @@ struct OnboardingView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Feature(symbol: "music.note", tint: .pink, text: "Now Playing with a full player")
                     Feature(symbol: "tray.full.fill", tint: .blue, text: "Drop files on the notch to hold them")
-                    Feature(symbol: "doc.on.clipboard.fill", tint: .teal, text: "Clipboard history with ⌥⌘V")
+                    Feature(symbol: "doc.on.clipboard.fill", tint: .teal, text: Shortcut(stored: Preferences.shared.clipboardHotKey)
+                        .map { "Clipboard history with \($0.label)" } ?? "Clipboard history in the island")
                     Feature(symbol: "calendar", tint: .red, text: "Today's events and meeting heads-ups")
                 }
             }

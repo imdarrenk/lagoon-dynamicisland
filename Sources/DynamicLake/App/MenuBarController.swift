@@ -60,8 +60,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(item(controller.state == .expanded ? "Collapse Island" : "Expand Island",
                           #selector(toggleExpanded)))
         if Preferences.shared.clipboardHistoryEnabled {
-            let open = item("Clipboard History", #selector(openHistory), key: "v")
-            open.keyEquivalentModifierMask = [.command, .option]
+            let shortcut = Shortcut(stored: Preferences.shared.clipboardHotKey)
+            let open = item("Clipboard History", #selector(openHistory), key: shortcut?.key ?? "")
+            if let shortcut { open.keyEquivalentModifierMask = shortcut.cocoaModifiers }
             menu.addItem(open)
         }
 

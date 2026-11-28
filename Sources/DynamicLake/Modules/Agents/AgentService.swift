@@ -30,6 +30,8 @@ struct AgentSession: Identifiable, Equatable {
     var updated = Date()
     /// Claude Code's transcript for this session (where an interrupt shows).
     var transcript: String?
+    /// Bundle ID of the app the session runs in (Terminal, the Claude app…).
+    var host: String?
 
     var isLive: Bool {
         switch phase {
@@ -39,6 +41,19 @@ struct AgentSession: Identifiable, Equatable {
     }
 
     var current: AgentStep? { steps.last }
+}
+
+/// A finished turn, kept for the "Recent" list once nothing is running.
+struct AgentRun: Codable, Identifiable, Equatable {
+    var id: String { sessionID }
+    let sessionID: String
+    let project: String
+    let prompt: String?
+    let start: Date
+    let end: Date
+    let steps: Int
+    let host: String?
+    let interrupted: Bool
 }
 
 /// Live status of coding agents (Claude Code), from its hooks.
@@ -55,6 +70,9 @@ final class AgentService: ObservableObject {
     /// Hooks present in Claude Code's settings.
     @Published private(set) var connected = false
     @Published private(set) var connectError: String?
+    /// Latest finished turn per session, newest first.
+    @Published private(set) var recent: [AgentRun] = []
+    private static let recentKey = "agentRecentRuns"
 
     private let controller: IslandController
     private var source: DispatchSourceFileSystemObject?
@@ -80,7 +98,57 @@ final class AgentService: ObservableObject {
     init(controller: IslandController) {
         self.controller = controller
         connected = Self.hooksInstalled()
+        if let data = UserDefaults.standard.data(forKey: Self.recentKey),
+           let runs = try? JSONDecoder().decode([AgentRun].self, from: data) { recent = runs }
         controller.setDismissAction(.agent) { [weak self] in self?.dismissDone() }
+        // Clicking the agent peek goes to the session it shows.
+        controller.setPeekTapAction(.agent) { [weak self] in
+            guard let self, let s = self.focus, s.host != nil else { return false }
+            return self.reveal(host: s.host)
+        }
+    }
+
+    // MARK: Going to a session
+
+    /// Brings the app a session runs in to the front.
+    @discardableResult
+    func reveal(host: String?) -> Bool {
+        guard let host else { return false }
+        if let app = NSRunningApplication.runningApplications(withBundleIdentifier: host).first {
+            app.unhide()
+            app.activate()
+            islandLog.info("agent reveal \(host, privacy: .public)")
+            return true
+        }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: host) else { return false }
+        NSWorkspace.shared.openApplication(at: url, configuration: .init())
+        return true
+    }
+
+    /// From the hook script's header: the app's bundle ID, else a guess
+    /// from the terminal's name.
+    private static func host(bundle: String, term: String) -> String? {
+        if !bundle.isEmpty { return bundle }
+        return switch term {
+        case "Apple_Terminal": "com.apple.Terminal"
+        case "iTerm.app": "com.googlecode.iterm2"
+        case "ghostty": "com.mitchellh.ghostty"
+        case "WarpTerminal": "dev.warp.Warp-Stable"
+        case "vscode": "com.microsoft.VSCode"
+        case "WezTerm": "com.github.wez.wezterm"
+        default: nil
+        }
+    }
+
+    private func record(_ s: AgentSession, interrupted: Bool) {
+        guard s.prompt != nil || !s.steps.isEmpty else { return }
+        let run = AgentRun(sessionID: s.id, project: s.project, prompt: s.prompt, start: s.turnStart,
+                           end: s.turnEnd ?? Date(), steps: s.steps.count, host: s.host,
+                           interrupted: interrupted)
+        recent = Array(([run] + recent.filter { $0.sessionID != s.id }).prefix(8))
+        if let data = try? JSONEncoder().encode(recent) {
+            UserDefaults.standard.set(data, forKey: Self.recentKey)
+        }
     }
 
     /// The session the island shows: waiting first, then working, then done.
@@ -152,8 +220,17 @@ final class AgentService: ObservableObject {
     private func drain() {
         for url in eventFiles() {
             defer { try? FileManager.default.removeItem(at: url) }
-            guard let data = try? Data(contentsOf: url),
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+            guard var data = try? Data(contentsOf: url) else { continue }
+            // "#<bundle id>\t<TERM_PROGRAM>" ahead of the JSON: where it runs.
+            var host: String?
+            if data.first == UInt8(ascii: "#"), let nl = data.firstIndex(of: 10) {
+                let head = String(decoding: data[data.index(after: data.startIndex)..<nl], as: UTF8.self)
+                let parts = head.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+                host = Self.host(bundle: parts.first ?? "", term: parts.count > 1 ? parts[1] : "")
+                data = data[data.index(after: nl)...]
+            }
+            guard var json = try? JSONSerialization.jsonObject(with: Data(data)) as? [String: Any] else { continue }
+            if let host { json["_host"] = host }
             let written = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
             handle(json, at: written ?? Date())
         }
@@ -168,6 +245,7 @@ final class AgentService: ObservableObject {
         var s = store[id] ?? AgentSession(id: id, project: project)
         if !cwd.isEmpty { s.project = project }
         if let path = e["transcript_path"] as? String, !path.isEmpty { s.transcript = path }
+        if let host = e["_host"] as? String { s.host = host }
         s.updated = Date()
         let wasLive = s.isLive
 
@@ -220,6 +298,7 @@ final class AgentService: ObservableObject {
             s.turnEnd = now
             for i in s.steps.indices { s.steps[i].done = true }
             store[id] = s
+            record(s, interrupted: false)
             scheduleIdle(id)
             publish()
             controller.surface(.agent)
@@ -263,7 +342,7 @@ final class AgentService: ObservableObject {
         if list != sessions { sessions = list }
         controller.setAgentRows(focus?.steps.count ?? 0,
                                 others: sessions.filter { $0.id != focus?.id }.count,
-                                active: focus != nil)
+                                active: focus != nil, recent: min(recent.count, 3))
         if let f = focus {
             islandLog.debug("agent \(String(describing: f.phase), privacy: .public) steps=\(f.steps.count) live=\(self.liveCount)")
         }
@@ -342,6 +421,7 @@ final class AgentService: ObservableObject {
         s.turnEnd = Date()
         for i in s.steps.indices { s.steps[i].done = true }
         store[id] = s
+        record(s, interrupted: true)
         doneTasks[id]?.cancel()
         publish()
     }
@@ -448,7 +528,7 @@ final class AgentService: ObservableObject {
         D="$HOME/Library/Application Support/DynamicLake/agents"
         [ -d "$D" ] || { cat >/dev/null; exit 0; }
         T="$D/.$$.tmp"
-        cat > "$T" 2>/dev/null && mv -f "$T" "$D/$(date +%s)-$$.json" 2>/dev/null
+        { printf '#%s\\t%s\\n' "${__CFBundleIdentifier:-}" "${TERM_PROGRAM:-}"; cat; } > "$T" 2>/dev/null && mv -f "$T" "$D/$(date +%s)-$$.json" 2>/dev/null
         rm -f "$T" 2>/dev/null
         exit 0
 

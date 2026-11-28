@@ -49,6 +49,10 @@ struct IslandRootView: View {
                      including: controller.state == .compact ? .all : .subviews)
             .scaleEffect(x: controller.squish.width * breathe, y: controller.squish.height * breathe,
                          anchor: .top)
+            // Tab pull: the far side reaches after the fingers, the near
+            // side stays put.
+            .scaleEffect(x: 1 + abs(controller.tabPull) / max(controller.shape.width, 1), y: 1, anchor: .top)
+            .offset(x: controller.tabPull / 2)
 
             // Expanded / drop have no wings: the HUD floats just below.
             if expanded, controller.isActive(.hud) {
@@ -58,7 +62,7 @@ struct IslandRootView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
             }
 
-            if controller.state == .expanded {
+            if controller.state == .expanded, !controller.showsLockPanel {
                 IslandTabBar(controller: controller, shelf: modules.shelf)
                     .offset(y: controller.expandedHeight + layout.tabBarGap)
                     .animation(Motion.expand, value: controller.expandedHeight)
@@ -129,6 +133,10 @@ struct IslandRootView: View {
         case .drop:
             DropTargetView(drop: modules.drop, layout: layout)
                 .frame(width: layout.drop.width, height: layout.drop.height)
+                .transition(.islandContent)
+        case .expanded where controller.showsLockPanel:
+            LockedExpandedView(unlocked: !controller.screenLocked, layout: layout)
+                .frame(width: controller.expandedWidth, height: controller.expandedHeight)
                 .transition(.islandContent)
         case .expanded:
             ExpandedView(controller: controller, modules: modules, layout: layout, namespace: namespace)

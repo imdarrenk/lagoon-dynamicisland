@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-private let downloadBlue = Color(red: 0.25, green: 0.6, blue: 1)
+let downloadBlue = Color(red: 0.25, green: 0.6, blue: 1)
 
 /// Arrow inside a progress ring. Indeterminate (size-only) downloads get a
 /// slowly turning partial arc instead of a fraction.

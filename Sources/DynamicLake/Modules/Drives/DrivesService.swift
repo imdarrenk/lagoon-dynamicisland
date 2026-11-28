@@ -86,6 +86,13 @@ final class DrivesService: ObservableObject {
             let url = n.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL
             MainActor.assumeIsolated { if let url { self?.unmounted(url) } }
         })
+        // Clicking the "connected" peek opens the drive in Finder.
+        controller.setPeekTapAction(.drive) { [weak self] in
+            guard let self, self.event == .connected, let d = self.current,
+                  self.drives.contains(where: { $0.id == d.id }) else { return false }
+            self.open(d)
+            return true
+        }
         // Already attached at launch: listed, but no peek.
         let keys: [URLResourceKey] = [.volumeNameKey]
         drives = (FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys,
@@ -130,6 +137,12 @@ final class DrivesService: ObservableObject {
         controller.register(Activity(id: .drive, priority: .device, lifetime: e == .connected ? 4.5 : 3,
                                      wideWings: true))
         controller.peek(.drive, duration: e == .connected ? 3.5 : 2.6)
+    }
+
+    /// Shows the drive in a Finder window.
+    func open(_ d: DriveInfo) {
+        if !simulated.contains(d.id) { NSWorkspace.shared.open(d.url) }
+        islandLog.info("drive opened in Finder")
     }
 
     private func syncTab() {

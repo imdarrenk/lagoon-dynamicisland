@@ -79,6 +79,29 @@ final class BatteryService: ObservableObject {
         controller.remove(.batteryWing)
     }
 
+    /// Low Power Mode needs an administrator, so macOS asks for Touch ID
+    /// or the password first. `pmset` is Apple's own switch for it.
+    @Published private(set) var switchingLowPower = false
+
+    func setLowPowerMode(_ on: Bool) {
+        guard !switchingLowPower else { return }
+        switchingLowPower = true
+        let script = "do shell script \"/usr/bin/pmset -a lowpowermode \(on ? 1 : 0)\" with administrator privileges"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            p.arguments = ["-e", script]
+            try? p.run()
+            p.waitUntilExit()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.switchingLowPower = false
+                    self.refresh()
+                }
+            }
+        }
+    }
+
     private func refresh() {
         guard let new = Self.read() else { return }
         hasBattery = true

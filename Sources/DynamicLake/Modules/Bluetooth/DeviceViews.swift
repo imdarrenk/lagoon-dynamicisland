@@ -1,7 +1,7 @@
 import SwiftUI
 import ImageIO
 
-private func batteryColor(_ v: Int) -> Color {
+func batteryColor(_ v: Int) -> Color {
     v <= 10 ? .red : v <= 20 ? .orange : .green
 }
 
@@ -147,7 +147,7 @@ struct DevicePeekView: View {
     }
 }
 
-private struct BatteryLevels: View {
+struct BatteryLevels: View {
     let battery: DeviceBattery
 
     var body: some View {

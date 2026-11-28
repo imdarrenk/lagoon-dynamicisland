@@ -11,14 +11,31 @@ struct ExpandedView: View {
 
     var body: some View {
         ZStack {
-            tabBody(controller.selectedTab)
-                .id(controller.selectedTab)
-                .transition(.tabContent)
+            let tab = controller.selectedTab
+            tabBody(tab)
+                .id(tab)
+                // The mirror fills the island edge to edge: scaled or slid,
+                // its glass rim and the black body would show inside the
+                // mask, so it only fades.
+                .transition(tab == .mirror ? .mirrorTab : .tabContent(direction: controller.tabDirection))
         }
+        // Mid-swipe the content leans after the fingers, a little further
+        // than the island itself stretches (not the mirror: it is the island).
+        .offset(x: controller.selectedTab == .mirror ? 0 : controller.tabPull * 0.9)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         // The mirror runs edge to edge, up behind the notch.
         .padding(.horizontal, controller.selectedTab == .mirror ? 0 : layout.expandedInset)
-        .padding(.bottom, controller.selectedTab == .mirror ? 0 : layout.expandedBottomInset)
+        .padding(.bottom, bottomInset)
+    }
+
+    private var bottomInset: CGFloat {
+        switch controller.selectedTab {
+        case .mirror: 0
+        // Cards with their own rounded backgrounds: the same gap below as
+        // beside them, so they sit evenly in the island's corners.
+        case .drives: layout.expandedInset
+        default: layout.expandedBottomInset
+        }
     }
 
     @ViewBuilder
@@ -39,9 +56,58 @@ struct ExpandedView: View {
             DrivesTabView(service: modules.drives, controller: controller)
                 .padding(.top, layout.expandedContentTop)
         case .agents:
-            AgentTabView(service: modules.agents)
+            AgentTabView(service: modules.agents) { host in
+                if modules.agents.reveal(host: host) { controller.collapse() }
+            }
+                .padding(.top, layout.expandedContentTop)
+        case .battery:
+            BatteryTabView(battery: modules.battery)
+                .padding(.top, layout.expandedContentTop)
+        case .device:
+            DeviceTabView(bluetooth: modules.bluetooth)
+                .padding(.top, layout.expandedContentTop)
+        case .download:
+            DownloadTabView(service: modules.downloads)
                 .padding(.top, layout.expandedContentTop)
         }
+    }
+}
+
+/// Opened on the lock screen: a padlock and a line saying why nothing
+/// else shows. On unlock the padlock springs open and turns green.
+struct LockedExpandedView: View {
+    let unlocked: Bool
+    let layout: IslandLayout
+
+    static let circle: CGFloat = 40
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: unlocked ? "lock.open.fill" : "lock.fill")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(unlocked ? Color.green : .white)
+                .contentTransition(.symbolEffect(.replace.magic(fallback: .downUp.byLayer)))
+                .frame(width: Self.circle, height: Self.circle)
+                .background(Circle().fill(unlocked ? Color.green.opacity(0.18) : .white.opacity(0.12)))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(unlocked ? "Unlocked" : "Locked")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .contentTransition(.opacity)
+                Text(unlocked ? "Your Mac is ready to use" : "Use Touch ID or enter your password")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .contentTransition(.opacity)
+            }
+            Spacer(minLength: 0)
+        }
+        .animation(Motion.bouncy, value: unlocked)
+        // The tabs' own insets (ExpandedView), so it lines up with them.
+        .padding(.top, layout.expandedContentTop)
+        .padding(.horizontal, layout.expandedInset)
+        .padding(.bottom, layout.expandedBottomInset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -140,6 +206,19 @@ struct IslandTabBar: View {
             Image(systemName: tab.symbol)
                 .font(.system(size: 15, weight: .medium))
                 .symbolVariant(selected ? .fill : .none)
+                // Filling in morphs rather than swaps, and the newly picked
+                // icon gives a small springy pop (none when deselected).
+                .contentTransition(.symbolEffect(.replace.magic(fallback: .downUp.byLayer)))
+                .keyframeAnimator(initialValue: CGFloat(1), trigger: selected) { view, scale in
+                    view.scaleEffect(scale)
+                } keyframes: { _ in
+                    if selected && !Motion.reduceMotion {
+                        CubicKeyframe(1.16, duration: 0.11)
+                        SpringKeyframe(1, duration: 0.32, spring: .init(response: 0.3, dampingRatio: 0.55))
+                    } else {
+                        LinearKeyframe(1, duration: 0.01)
+                    }
+                }
             if count > 0 {
                 Text("\(count)")
                     .font(.system(size: 11, weight: .semibold).monospacedDigit())
