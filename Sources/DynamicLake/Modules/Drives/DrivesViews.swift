@@ -125,8 +125,8 @@ struct DrivesTabView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay {
             if service.drives.isEmpty {
-                EmptyStateView(symbol: "externaldrive", title: "No drives attached",
-                               subtitle: "USB drives and SD cards show up here.")
+                EmptyStateView(symbol: "externaldrive", title: "No Drives Connected",
+                               subtitle: "Connect a USB drive or SD card to see it here.")
             }
         }
         .onAppear { service.refresh() }
@@ -251,8 +251,8 @@ private struct DriveCard: View {
                                     : "Couldn't eject: in use by"
         }
         if blockers.isEmpty {
-            return service.scanning.contains(drive.id) ? "Checking what's using it…"
-                                                        : "Nothing open on it, safe to eject"
+            return service.scanning.contains(drive.id) ? "Checking which apps are using it…"
+                                                        : "No apps are using this drive"
         }
         return "In use by"
     }
@@ -270,7 +270,7 @@ private struct DriveCard: View {
         .foregroundStyle(.white)
         .padding(.horizontal, 8).padding(.vertical, 3)
         .background(Capsule().fill(armed.wrappedValue ? Color.red.opacity(0.7) : .white.opacity(0.14)))
-        .help("Unmount even with files open. Unsaved changes on the drive may be lost.")
+        .help("Eject even if files are open. Unsaved changes on the drive may be lost.")
     }
 
     private func chip(_ b: DriveBlocker) -> some View {

@@ -110,23 +110,23 @@ private struct DropZone: View {
                 switch mode {
                 case .airDrop:
                     prompt(symbol: nil, title: "Drop to AirDrop",
-                           subtitle: "Then choose who to send it to", tint: mode.tint)
+                           subtitle: "Send to nearby iPhone, iPad and Mac", tint: mode.tint)
                 case .share:
                     prompt(symbol: "square.and.arrow.up.on.square", title: "Drop to Share",
-                           subtitle: "Then choose Mail, Messages…", tint: mode.tint)
+                           subtitle: "Send with Mail, Messages and more", tint: mode.tint)
                 case .hold:
                     prompt(symbol: "tray.and.arrow.down.fill", title: "Drop to Hold",
-                           subtitle: "Kept on your Shelf", tint: mode.tint)
+                           subtitle: "Add to your Shelf for later", tint: mode.tint)
                 }
             } else {
                 prompt(symbol: "hand.point.left", title: "Choose AirDrop, Share or Hold",
-                       subtitle: "Or drop here to hold", tint: .white.opacity(0.7))
+                       subtitle: "Or drop here to add to your Shelf", tint: .white.opacity(0.7))
             }
         case .absorbing:
             Color.clear
         case .saved:
-            prompt(symbol: "checkmark.circle.fill", title: "Held \(drop.summary)",
-                   subtitle: "Click to open the Shelf", tint: DropCoordinator.Mode.hold.tint)
+            prompt(symbol: "checkmark.circle.fill", title: "Added \(drop.summary)",
+                   subtitle: "Click to open your Shelf", tint: DropCoordinator.Mode.hold.tint)
         case .sharing:
             ShareServiceRow(drop: drop)
         }
@@ -149,7 +149,9 @@ private struct DropZone: View {
                 .lineLimit(1)
             Text(subtitle)
                 .font(.system(size: 10.5))
-                .foregroundStyle(.white.opacity(0.45))
+                .foregroundStyle(.white.opacity(0.5))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
         }
         .padding(.horizontal, 10)
     }

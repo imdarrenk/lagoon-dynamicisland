@@ -333,7 +333,7 @@ private struct NowPlayingTab: View {
             NowPlayingExpandedView(service: service, layout: layout, namespace: namespace)
         } else {
             EmptyStateView(symbol: "music.note", title: "Nothing Playing",
-                           subtitle: "Music, Spotify and browser audio will appear here.")
+                           subtitle: "Music, Spotify and browser audio appear here.")
         }
     }
 }

@@ -267,7 +267,7 @@ struct AgentTabView: View {
         if let host {
             Button { onOpen(host) } label: { content().contentShape(Rectangle()) }
                 .buttonStyle(PressDim())
-                .help("Go to session")
+                .help("Go to Session")
         } else {
             content()
         }
@@ -341,9 +341,9 @@ struct AgentTabView: View {
     }
 
     private var empty: some View {
-        EmptyStateView(symbol: "asterisk", title: "No Claude Code sessions",
-                       subtitle: service.connected ? "Start one in a terminal and it shows up here."
-                                                   : "Turn on agent status in Settings → Coding Agents.")
+        EmptyStateView(symbol: "asterisk", title: "No Claude Code Sessions",
+                       subtitle: service.connected ? "Start Claude Code in Terminal to see it here."
+                                                   : "Turn on Show Agent Status in Settings › Coding Agents.")
     }
 
     private func color(_ s: AgentSession) -> Color {

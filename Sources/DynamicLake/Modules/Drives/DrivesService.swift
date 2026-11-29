@@ -293,7 +293,7 @@ final class DrivesService: ObservableObject {
             await MainActor.run { [weak self] in
                 guard let self, !ok, self.drives.contains(where: { $0.id == d.id }) else { return }
                 self.ejectedByUs.remove(d.id)
-                self.ejectState[d.id] = .failed("Force eject didn't work.")
+                self.ejectState[d.id] = .failed("The drive couldn't be ejected.")
                 self.ejectFailures[d.id, default: 0] += 1
                 Haptics.error()
             }

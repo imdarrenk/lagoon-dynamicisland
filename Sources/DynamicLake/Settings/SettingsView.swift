@@ -149,12 +149,12 @@ private struct GeneralPane: View {
             } header: {
                 Text("Behaviour")
             } footer: {
-                Text("Hover Delay is how long the pointer rests on the notch before the island reacts. Peek Delay is how long it rests on an activity before showing its details. With Expand on Hover, the island opens after the Open Delay; otherwise click the notch.")
+                Text("Hover Delay sets how long the pointer rests on the notch before the island responds. Peek Delay sets how long it rests on an activity before showing details. With Expand on Hover off, click the notch to open the island.")
             }
 
             Section("Feel") {
                 Toggle("Haptic Feedback", isOn: $prefs.hapticsEnabled)
-                Toggle("Lock Screen Padlock", isOn: $prefs.unlockAnimation)
+                Toggle("Show Lock on Lock Screen", isOn: $prefs.unlockAnimation)
                 LabeledSlider(title: "Mirror Size", value: $prefs.mirrorSize, range: 0.7...1.3,
                               format: { "\(Int(($0 * 100).rounded()))%" })
                 Toggle("Lock & Unlock Sounds", isOn: $prefs.lockSound)
@@ -204,7 +204,7 @@ private struct NowPlayingPane: View {
                 }
                 .disabled(!prefs.nowPlayingEnabled)
             } footer: {
-                Text("How long a paused song stays in the wings before the island tucks away.")
+                Text("How long a paused track stays beside the notch before the island hides it.")
             }
             if !prefs.mutedPlayers.isEmpty {
                 Section {
@@ -221,7 +221,7 @@ private struct NowPlayingPane: View {
                 } header: {
                     Text("Hidden Players")
                 } footer: {
-                    Text("Music from these apps never shows on the island. Right-click the island while one plays to add it.")
+                    Text("Audio from these apps won't appear in the island. To add an app, Control-click the island while it's playing.")
                 }
             }
         }
@@ -241,7 +241,7 @@ private struct ShelfPane: View {
             Section {
                 Toggle("Drop Files on the Notch", isOn: $prefs.shelfDropEnabled)
             } footer: {
-                Text("Drag files towards the notch to hold them on the Shelf or share them.")
+                Text("Drag files to the notch to AirDrop them, share them or add them to your Shelf.")
             }
 
             Section {
@@ -285,7 +285,7 @@ private struct ShelfPane: View {
             } header: {
                 Text("Never Record From")
             } footer: {
-                Text("Copies made in these apps (password managers by default) never reach the history.")
+                Text("Items you copy in these apps aren't saved. Password managers are included by default.")
             }
         }
         .formStyle(.grouped)
@@ -293,8 +293,8 @@ private struct ShelfPane: View {
 
     private func confirmClear() {
         let alert = NSAlert()
-        alert.messageText = "Clear clipboard history?"
-        alert.informativeText = "Pinned items are kept. This can't be undone."
+        alert.messageText = "Clear Clipboard History?"
+        alert.informativeText = "Pinned items won't be cleared. You can't undo this action."
         alert.addButton(withTitle: "Clear")
         alert.addButton(withTitle: "Cancel")
         alert.buttons.first?.hasDestructiveAction = true
@@ -424,7 +424,7 @@ private struct ControlsPane: View {
                         if hud.needsPermission {
                             HStack(spacing: 8) {
                                 StatusDot(ok: false)
-                                Text("Not allowed").foregroundStyle(.secondary)
+                                Text("Not Allowed").foregroundStyle(.secondary)
                                 Button("Allow…") { hud.requestPermission() }
                             }
                         } else {
@@ -438,7 +438,7 @@ private struct ControlsPane: View {
             } header: {
                 Text("Controls")
             } footer: {
-                Text("Replaces the system overlay for volume, display brightness and keyboard light. Hold ⌥ while pressing a key to get the system overlay. Dynamic Lake only listens for those keys, never what you type.")
+                Text("Shows volume, display brightness and keyboard brightness in the notch instead of the system overlay. Hold Option while pressing a key to use the system overlay. Dynamic Lake only detects these keys, never what you type.")
             }
 
             if hasBattery {
@@ -460,7 +460,7 @@ private struct ControlsPane: View {
             } header: {
                 Text("Devices")
             } footer: {
-                Text("Shows when headphones and other devices connect, with their battery level. Low battery warns at the chosen level and again at half of it.")
+                Text("Shows headphones and other devices as they connect, with their battery level. You're warned at the level you choose, and again at half that level.")
             }
         }
         .formStyle(.grouped)
@@ -479,7 +479,7 @@ private struct CalendarPane: View {
                     .disabled(!prefs.calendarEnabled)
                 if prefs.calendarEnabled && prefs.calendarHeadsUp {
                     Picker("Show Heads-Up", selection: $prefs.meetingLeadMinutes) {
-                        ForEach([1, 2, 5, 10, 15, 30], id: \.self) { Text("\($0) min before").tag($0) }
+                        ForEach([1, 2, 5, 10, 15, 30], id: \.self) { Text("\($0) \($0 == 1 ? "minute" : "minutes") before").tag($0) }
                     }
                 }
                 if prefs.calendarEnabled {
@@ -490,7 +490,7 @@ private struct CalendarPane: View {
                         case .denied:
                             HStack(spacing: 8) {
                                 StatusDot(ok: false)
-                                Text("Not allowed").foregroundStyle(.secondary)
+                                Text("Not Allowed").foregroundStyle(.secondary)
                                 Button("Open Privacy Settings…") { calendar.openPrivacySettings() }
                             }
                         case .unknown:
@@ -501,7 +501,7 @@ private struct CalendarPane: View {
             } header: {
                 Text("Calendar")
             } footer: {
-                Text("Today's events in the island and a heads-up ten minutes before a meeting starts.")
+                Text("Shows today's events in the island, with a heads-up before each meeting starts.")
             }
 
             Section {
@@ -509,7 +509,7 @@ private struct CalendarPane: View {
             } header: {
                 Text("Downloads")
             } footer: {
-                Text("Progress of files saving to your Downloads folder shows in the wings.")
+                Text("Shows the progress of files downloading to your Downloads folder.")
             }
         }
         .formStyle(.grouped)
@@ -541,7 +541,7 @@ private struct AgentsPane: View {
             } header: {
                 Text("Coding Agents")
             } footer: {
-                Text("While Claude Code works, its mark turns beside the notch with the time elapsed. Hover it to see the steps, and a short card shows when it needs you or finishes. Connecting adds a small hook to ~/.claude/settings.json (a backup is kept next to it); Disconnect removes only that hook.")
+                Text("Shows Claude Code's progress beside the notch while it works. Hover to see each step. A card appears when it needs you or finishes. Connecting adds a hook to ~/.claude/settings.json and keeps a backup; disconnecting removes only that hook.")
             }
 
             Section {
@@ -553,7 +553,7 @@ private struct AgentsPane: View {
                 // Hear each one as it is picked.
                 .onChange(of: prefs.lidChime) { _, new in LidChime(rawValue: new)?.play() }
             } footer: {
-                Text("While Claude Code is working, closing the lid plays a sound and the Mac stays awake so the turn can finish. About 20 seconds after it stops, the Mac sleeps as usual. On battery it lets go below 10%. Keep it somewhere it can breathe: a closed laptop in a bag gets hot. If the Mac is muted, the sound plays at 5% and then it goes quiet again.")
+                Text("While Claude Code is working, your Mac stays awake with the lid closed so the task can finish. Your Mac sleeps about 20 seconds after Claude Code stops, or when the battery drops below 10%. If no display is connected, a sound plays when you close the lid, quietly if your Mac is muted. Don't put your Mac in a bag while it's working; it can get hot.")
             }
         }
         .formStyle(.grouped)
@@ -573,7 +573,7 @@ private struct AboutPane: View {
             Text("Version \(version) (\(build))")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
-            Text("Your notch, alive: music, files, controls and your day,\nright where your eyes already are.")
+            Text("Music, files, controls and your day,\nright in the notch.")
                 .font(.system(size: 12.5))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

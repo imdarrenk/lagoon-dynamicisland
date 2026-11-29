@@ -18,7 +18,7 @@ struct MirrorTabView: View {
                     EmptyStateView(symbol: "video.slash", title: "Camera Off",
                                    subtitle: "Allow Dynamic Lake in Privacy & Security › Camera.")
                         .frame(maxHeight: 80)
-                    Button("Open Settings") { service.openPrivacySettings() }
+                    Button("Open System Settings") { service.openPrivacySettings() }
                         .buttonStyle(.plain)
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.white)
@@ -30,7 +30,7 @@ struct MirrorTabView: View {
                 .padding(.top, layout.notch.height)
             case .noCamera:
                 EmptyStateView(symbol: "video.slash", title: "No Camera",
-                               subtitle: "Connect a camera to use the mirror.")
+                               subtitle: "Connect a camera to use Mirror.")
                     .padding(.top, layout.notch.height)
             case .unknown, .granted:
                 preview

@@ -240,7 +240,7 @@ private struct DayColumn: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(IslandButtonStyle())
-                    .help("New event on this day")
+                    .help("Add an Event on This Day")
                     .accessibilityLabel("New event")
                 }
                 if service.upcoming != nil {
@@ -255,7 +255,7 @@ private struct DayColumn: View {
                             .contentShape(Capsule())
                     }
                     .buttonStyle(IslandButtonStyle())
-                    .help("Clear the event heads-up")
+                    .help("Clear Heads-Up")
                     .accessibilityLabel("Clear event heads-up")
                     .transition(.opacity.combined(with: .scale(scale: 0.8)))
                 }
@@ -277,12 +277,12 @@ private struct DayColumn: View {
     private var content: some View {
         switch service.access {
         case .unknown:
-            note("Calendar access needed", button: "Allow Access") { service.requestAccessIfNeeded() }
+            note("Allow access to see your events", button: "Allow Access") { service.requestAccessIfNeeded() }
         case .denied:
-            note("Calendar access is off", button: "Open Settings") { service.openPrivacySettings() }
+            note("Calendar access is turned off", button: "Open System Settings") { service.openPrivacySettings() }
         case .granted:
             if service.events.isEmpty {
-                Text(Calendar.current.isDateInToday(service.selectedDay) ? "No events today" : "No events")
+                Text(Calendar.current.isDateInToday(service.selectedDay) ? "Your Day Is Clear" : "No Events")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.white.opacity(0.4))
                     .padding(.top, 2)
@@ -328,7 +328,7 @@ private struct NewEventForm: View {
         let d = service.draft
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("NEW EVENT")
+                Text("New Event")
                     .font(.system(size: 11, weight: .semibold))
                     .tracking(0.4)
                     .foregroundStyle(calendarRed)
@@ -659,7 +659,7 @@ private struct MonthGrid: View {
                     .padding(.trailing, 5)
             }
             .buttonStyle(IslandButtonStyle())
-            .help("Back to today")
+            .help("Show Today")
 
             VStack(spacing: 0) {
                 HStack(spacing: 0) {

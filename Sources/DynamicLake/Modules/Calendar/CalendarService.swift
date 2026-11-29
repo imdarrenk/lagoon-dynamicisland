@@ -232,10 +232,10 @@ final class CalendarService: ObservableObject {
 
     /// Saves the draft on the selected day; on failure the reason goes in `draft.error`.
     func saveDraft() {
-        guard access == .granted else { draft.error = "Calendar access is off"; return }
+        guard access == .granted else { draft.error = "Calendar access is turned off"; return }
         let picked = draft.calendarID.flatMap { store.calendar(withIdentifier: $0) }
         guard let calendar = (picked?.allowsContentModifications == true ? picked : nil) ?? targetCalendar else {
-            draft.error = "No calendar to add to"; return
+            draft.error = "No calendar available"; return
         }
         let cal = Calendar.current
         let day = cal.startOfDay(for: selectedDay)

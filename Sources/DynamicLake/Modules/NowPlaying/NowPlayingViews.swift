@@ -459,7 +459,7 @@ struct TransportControls: View {
             AirPlayPicker()
                 .frame(width: 26, height: 26)
                 .opacity(0.6)
-                .help("Audio output")
+                .help("Audio Output")
         }
         .padding(.horizontal, 6)
         .frame(height: 38)

@@ -47,7 +47,7 @@ struct AccessibilityPromptView: View {
                 .font(.system(size: 15, weight: .semibold))
                 .multilineTextAlignment(.center)
 
-            Text("To replace the system overlay, Dynamic Lake needs to see the volume, brightness and keyboard light keys. macOS calls this **Accessibility** access. Dynamic Lake only listens for those keys — never what you type.")
+            Text("To replace the system overlay, Dynamic Lake needs to detect the volume, brightness and keyboard brightness keys. macOS calls this **Accessibility** access. Dynamic Lake only detects these keys, never what you type.")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -60,7 +60,7 @@ struct AccessibilityPromptView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 10) {
-                Button("Keep System HUD", action: keepSystem)
+                Button("Keep System Overlay", action: keepSystem)
                 Button("Open System Settings", action: grant)
                     .keyboardShortcut(.defaultAction)
             }

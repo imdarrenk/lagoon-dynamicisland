@@ -192,7 +192,14 @@ final class IslandWindowManager {
         if let m = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown, handler: { [weak self] event in
             let handled = MainActor.assumeIsolated { () -> Bool in
                 guard let self, let panel = self.panel, event.window === panel, self.isPointerOnIsland(),
-                      let menu = self.contextMenu?(), let view = panel.contentView else { return false }
+                      let view = panel.contentView else { return false }
+                // Views with their own menu (Shelf cards) get the click instead.
+                var hit = view.superview?.hitTest(event.locationInWindow)
+                while let h = hit {
+                    if h is OwnsContextMenu { return false }
+                    hit = h.superview
+                }
+                guard let menu = self.contextMenu?() else { return false }
                 NSMenu.popUpContextMenu(menu, with: event, for: view)
                 return true
             }

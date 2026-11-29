@@ -105,10 +105,10 @@ struct OnboardingView: View {
                 }
             } extra: {
                 VStack(alignment: .leading, spacing: 12) {
-                    Toggle("Open Dynamic Lake at login", isOn: openAtLogin.projectedValue)
+                    Toggle("Open at Login", isOn: openAtLogin.projectedValue)
                     HStack(spacing: 6) {
                         Image(systemName: "capsule.fill").font(.system(size: 10))
-                        Text("Settings live in the menu bar.")
+                        Text("Find Settings in the menu bar.")
                     }
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)

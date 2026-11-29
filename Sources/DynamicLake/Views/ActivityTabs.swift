@@ -133,7 +133,7 @@ struct BatteryTabView: View {
         if let m = info.minutesToFull, info.isCharging { return "\(m.durationText) until full" }
         if info.isPluggedIn { return "Connected to power" }
         if let m = info.minutesToEmpty { return "\(m.durationText) remaining" }
-        return "Estimating time remaining"
+        return "Calculating time remaining…"
     }
 }
 

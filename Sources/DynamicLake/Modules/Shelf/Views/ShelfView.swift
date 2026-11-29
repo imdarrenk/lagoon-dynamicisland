@@ -55,6 +55,7 @@ struct ShelfView: View {
     let layout: IslandLayout
 
     private let searchOpen = State(initialValue: false)
+    private let shareAnchor = AnchorBox()
 
     var body: some View {
         let items = visibleItems
@@ -100,8 +101,8 @@ struct ShelfView: View {
                 // Select All ↔ Deselect; with a selection, any picked card drags them all.
                 circleButton(picked > 0 ? "checkmark.circle.fill" : "checkmark",
                              tint: picked > 0 ? .accentColor : .white,
-                             help: picked > 0 ? "Deselect (drag a selected item to take them all)"
-                                              : "Select every item, then drag one to take them all") {
+                             help: picked > 0 ? "Deselect All"
+                                              : "Select All") {
                     if picked > 0 { ui.selection.removeAll() } else { ui.selectAll(items.map(\.id)) }
                 }
                 .opacity(count < 2 ? 0.35 : 1)
@@ -125,12 +126,21 @@ struct ShelfView: View {
             Spacer(minLength: 0)
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
+                circleButton("square.and.arrow.up", help: picked > 0 ? "Share" : "Select Items to Share") {
+                    guard let view = shareAnchor.view else { return }
+                    let chosen = items.filter { ui.selection.contains($0.id) }
+                    ShelfSharer.shared.share(chosen.flatMap { store.shareItems(for: $0) },
+                                             from: view, controller: controller)
+                }
+                .background(ViewAnchor(box: shareAnchor))
+                .opacity(picked == 0 ? 0.35 : 1)
+                .disabled(picked == 0)
                 circleButton(ui.filter == .clipboard ? "doc.on.clipboard.fill" : "doc.on.clipboard",
                              tint: ui.filter == .clipboard ? .accentColor : .white,
-                             help: ui.filter == .clipboard ? "Show the Shelf" : "Show clipboard history") {
+                             help: ui.filter == .clipboard ? "Show Shelf" : "Show Clipboard History") {
                     ui.filter = ui.filter == .shelf ? .clipboard : .shelf
                 }
-                circleButton("trash", help: picked > 0 ? "Remove selected items" : "Clear unpinned items") {
+                circleButton("trash", help: picked > 0 ? "Remove Selected Items" : "Clear Unpinned Items") {
                     if picked > 0 {
                         store.remove(ids: Set(items.map(\.id)).intersection(ui.selection))
                         ui.selection.removeAll()
@@ -176,8 +186,8 @@ struct ShelfView: View {
         let searching = !ui.query.isEmpty
         let (symbol, title, subtitle): (String, String, String) =
             searching ? ("magnifyingglass", "No Matches", "Nothing matches “\(ui.query)”.") :
-            ui.filter == .shelf ? ("tray.and.arrow.down", "Shelf is Empty", "Drag files, images or text onto the notch and choose Hold.") :
-            ("doc.on.clipboard", "No Clipboard History", "Things you copy will appear here.")
+            ui.filter == .shelf ? ("tray.and.arrow.down", "Shelf Is Empty", "Drag files, images or text onto the notch and choose Hold.") :
+            ("doc.on.clipboard", "No Clipboard History", "Text and images you copy appear here.")
         return EmptyStateView(symbol: symbol, title: title, subtitle: subtitle)
     }
 }

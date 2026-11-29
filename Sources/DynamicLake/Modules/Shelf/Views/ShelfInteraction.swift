@@ -34,7 +34,10 @@ struct ShelfItemInteraction: NSViewRepresentable {
     }
 }
 
-final class ShelfItemNSView: NSView {
+/// A view that shows its own right-click menu, so the island's menu stays away.
+protocol OwnsContextMenu: NSView {}
+
+final class ShelfItemNSView: NSView, OwnsContextMenu {
     var item: ShelfItem?
     weak var store: ShelfStore?
     weak var ui: ShelfUIState?
@@ -106,18 +109,25 @@ final class ShelfItemNSView: NSView {
             mi.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             menu.addItem(mi)
         }
+        func addShare(_ items: [Any]) {
+            guard !items.isEmpty else { return }
+            let share = NSSharingServicePicker(items: items).standardShareMenuItem
+            share.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: nil)
+            menu.addItem(share)
+        }
         let group = group
         if group.count > 1 {
             let ui = ui
             add("Copy \(group.count) Items", "doc.on.doc") { store.copy(group) }
             if group.contains(where: \.isFileLike) {
-                add("Reveal in Finder", "folder") {
+                add("Show in Finder", "folder") {
                     NSWorkspace.shared.activateFileViewerSelecting(group.flatMap { i -> [URL] in
                         if case .files(let refs) = i.content { return refs.map(\.url) }
                         return []
                     })
                 }
             }
+            addShare(group.flatMap { store.shareItems(for: $0) })
             menu.addItem(.separator())
             add("Deselect", "checkmark.circle") { ui?.selection.removeAll() }
             add("Delete \(group.count) Items", "trash") {
@@ -127,12 +137,9 @@ final class ShelfItemNSView: NSView {
         } else {
             add("Copy", "doc.on.doc") { store.copy(item) }
             if item.canOpen { add("Open", "arrow.up.forward.app") { store.open(item) } }
-            if item.isFileLike { add("Reveal in Finder", "folder") { store.reveal(item) } }
+            if item.isFileLike { add("Show in Finder", "folder") { store.reveal(item) } }
 
-            let picker = NSSharingServicePicker(items: store.shareItems(for: item))
-            let share = picker.standardShareMenuItem
-            share.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: nil)
-            menu.addItem(share)
+            addShare(store.shareItems(for: item))
 
             menu.addItem(.separator())
             add(item.pinned ? "Unpin" : "Pin", item.pinned ? "pin.slash" : "pin") { store.togglePin(item) }
@@ -393,3 +400,35 @@ final class PaddedTextFieldCell: NSTextFieldCell {
                      delegate: delegate, start: start, length: length)
     }
 }
+
+/// The Shelf header's Share button: opens the system share picker under the
+/// button and keeps the island open until a service is chosen or it's dismissed.
+@MainActor
+final class ShelfSharer: NSObject, NSSharingServicePickerDelegate {
+    static let shared = ShelfSharer()
+    private weak var controller: IslandController?
+
+    func share(_ items: [Any], from view: NSView, controller: IslandController) {
+        guard !items.isEmpty else { return }
+        self.controller = controller
+        controller.setHold(.sharePicker, true)
+        let picker = NSSharingServicePicker(items: items)
+        picker.delegate = self
+        NSApp.activate(ignoringOtherApps: true)
+        picker.show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
+    }
+
+    nonisolated func sharingServicePicker(_ picker: NSSharingServicePicker,
+                                          didChoose service: NSSharingService?) {
+        MainActor.assumeIsolated { controller?.setHold(.sharePicker, false) }
+    }
+}
+
+/// Hands SwiftUI the NSView behind a button, to anchor AppKit popovers on.
+struct ViewAnchor: NSViewRepresentable {
+    let box: AnchorBox
+    func makeNSView(context: Context) -> NSView { let v = NSView(); box.view = v; return v }
+    func updateNSView(_ nsView: NSView, context: Context) { box.view = nsView }
+}
+
+final class AnchorBox { weak var view: NSView? }

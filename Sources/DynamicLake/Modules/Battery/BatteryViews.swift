@@ -108,7 +108,7 @@ struct BatteryPeekView: View {
         }
         if info.isCharged || info.percent >= 100 { return "Fully charged" }
         if let m = info.minutesToFull { return "\(m.durationText) until full" }
-        return info.isCharging ? "Power adapter connected" : "Connected, not charging"
+        return info.isCharging ? "Power adapter connected" : "Not charging"
     }
 }
 
