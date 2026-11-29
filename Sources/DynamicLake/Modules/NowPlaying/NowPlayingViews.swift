@@ -361,11 +361,13 @@ struct ProgressScrubber: View {
             let thick = hovering.wrappedValue || dragging
 
             let bar = GeometryReader { g in
-                    let h: CGFloat = thick ? 7 : 5
+                    let h: CGFloat = dragging ? 10 : thick ? 7 : 5
                     ZStack(alignment: .leading) {
                         Capsule().fill(.white.opacity(0.16))
                         Capsule().fill(inline ? service.accent.opacity(thick ? 1 : 0.85) : .white.opacity(thick ? 1 : 0.85))
                             .frame(width: max(h, g.size.width * min(max(fraction, 0), 1)))
+                            .animation(dragging ? .interactiveSpring(response: 0.2, dampingFraction: 0.86) : nil,
+                                       value: fraction)
                     }
                     .frame(height: h)
                     .frame(maxHeight: .infinity)
@@ -378,6 +380,7 @@ struct ProgressScrubber: View {
                             }
                             .onEnded { _ in
                                 if let f = dragFraction.wrappedValue, duration > 0 {
+                                    Haptics.tap()
                                     service.seek(to: Double(f) * duration)
                                 }
                                 dragFraction.wrappedValue = nil
@@ -386,6 +389,7 @@ struct ProgressScrubber: View {
                 }
                 .frame(height: 12)
                 .animation(Motion.small, value: thick)
+                .animation(Motion.small, value: dragging)
                 .onHover { hovering.wrappedValue = $0 }
             let left = Text(Self.format(elapsed))
             let right = Text(duration > 0 ? "-" + Self.format(max(0, duration - elapsed)) : "--:--")
@@ -406,7 +410,8 @@ struct ProgressScrubber: View {
                     }
                 }
             }
-            .foregroundStyle(.white.opacity(0.45))
+            .foregroundStyle(.white.opacity(dragging ? 0.9 : 0.45))
+            .animation(Motion.small, value: dragging)
             .opacity(duration > 0 ? 1 : 0.5)
         }
     }

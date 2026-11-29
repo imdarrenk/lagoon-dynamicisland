@@ -69,6 +69,9 @@ final class DrivesService: ObservableObject {
     private var simulated: Set<String> = []
     func canForce(_ d: DriveInfo) -> Bool { d.wholeDisk != nil || simulated.contains(d.id) }
     private var simulateCount = 0
+    private var daWatching = false
+    /// For the Disk Arbitration callbacks (C functions, no captures).
+    private nonisolated(unsafe) static weak var live: DrivesService?
     private nonisolated(unsafe) static let session = DASessionCreate(kCFAllocatorDefault)
 
     init(controller: IslandController) {
@@ -86,6 +89,21 @@ final class DrivesService: ObservableObject {
             let url = n.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL
             MainActor.assumeIsolated { if let url { self?.unmounted(url) } }
         })
+        // FSKit volumes (exFAT / FAT SD cards on macOS 26) can mount without
+        // NSWorkspace saying so: Disk Arbitration sees every volume path
+        // come and go.
+        if let session = Self.session, !daWatching {
+            daWatching = true
+            Self.live = self
+            DASessionScheduleWithRunLoop(session, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+            let keys = [kDADiskDescriptionVolumePathKey] as CFArray
+            DARegisterDiskDescriptionChangedCallback(session, nil, keys, { disk, _, _ in
+                DrivesService.diskChanged(disk)
+            }, nil)
+            DARegisterDiskAppearedCallback(session, nil, { disk, _ in
+                DrivesService.diskChanged(disk)
+            }, nil)
+        }
         // Clicking the "connected" peek opens the drive in Finder.
         controller.setPeekTapAction(.drive) { [weak self] in
             guard let self, self.event == .connected, let d = self.current,
@@ -111,9 +129,36 @@ final class DrivesService: ObservableObject {
 
     // MARK: Mount / unmount
 
-    private func mounted(_ url: URL) {
-        guard let d = Self.info(for: url) else { return }
-        drives.removeAll { $0.id == d.id }
+    private nonisolated static func diskChanged(_ disk: DADisk) {
+        let desc = DADiskCopyDescription(disk) as? [String: Any]
+        let url = desc?[kDADiskDescriptionVolumePathKey as String] as? URL
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                guard let live, !live.observers.isEmpty else { return }   // stopped
+                if let url { live.mounted(url, retries: 3) } else { live.pruneUnmounted() }
+            }
+        }
+    }
+
+    /// A volume path went away without NSWorkspace telling us.
+    private func pruneUnmounted() {
+        for d in drives where !simulated.contains(d.id) && !FileManager.default.fileExists(atPath: d.id) {
+            unmounted(d.url)
+        }
+    }
+
+    private func mounted(_ url: URL, retries: Int = 0) {
+        // Both NSWorkspace and Disk Arbitration may report the same mount.
+        guard !drives.contains(where: { $0.id == url.path }) else { return }
+        guard let d = Self.info(for: url) else {
+            // Disk Arbitration can be a beat ahead of the mount finishing.
+            if retries > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                    self?.mounted(url, retries: retries - 1)
+                }
+            }
+            return
+        }
         drives.append(d)
         islandLog.info("drive mounted kind=\(String(describing: d.kind), privacy: .public)")
         announce(d, .connected)

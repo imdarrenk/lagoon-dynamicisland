@@ -25,6 +25,8 @@ enum ActivityID: String, Hashable, CaseIterable {
     case shelf
     /// Lock-to-unlock flourish on wake / unlock.
     case unlock
+    /// An app turned the camera or microphone on.
+    case privacy
     // Debug activity (menu bar → Debug), used to exercise takeover.
     case demoAlert
 }

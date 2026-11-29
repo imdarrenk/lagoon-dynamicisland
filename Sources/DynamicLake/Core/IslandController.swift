@@ -262,7 +262,7 @@ struct IslandLayout: Equatable {
 
     /// Drop target: as wide as expanded, a little shorter.
     var drop: IslandMetrics {
-        IslandMetrics(width: expanded.width, height: notch.height + 122,
+        IslandMetrics(width: expanded.width, height: notch.height + 146,
                       topRadius: 12, bottomRadius: 32)
     }
 
@@ -1286,6 +1286,8 @@ final class IslandController: ObservableObject {
             if state == .expanded { dismissExpanded() } else { dismissPeeked() }
         } else if kind == .restore, projected < -24, up < -4 {
             restoreMinimized()
+        } else if kind == .stretch, projected < -40, up < -8 {
+            expand()
         }
         if dismissing || state != before {
             // Committed: the content is on its way out (or a peek in);
@@ -1395,7 +1397,7 @@ final class IslandController: ObservableObject {
         case .agent: .agents
         case .drive: .drives
         case .battery, .batteryWing, .device, .download: liveTab(for: activity.id)
-        case .demoAlert, .hud, .unlock: nil
+        case .demoAlert, .hud, .unlock, .privacy: nil
         }
     }
 
@@ -1423,6 +1425,7 @@ final class IslandController: ObservableObject {
             hoverTask = after(prefs.hoverDelay) { [weak self] in
                 guard let self else { return }
                 withAnimation(Motion.small) { self.isHovering = true }
+                if !self.screenLocked, self.state != .expanded { Haptics.tap() }
                 if self.state == .idle {
                     self.cancelMorph()
                     withAnimation(Motion.wings) { self.shape = self.targetMetrics }

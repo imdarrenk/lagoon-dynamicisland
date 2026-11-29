@@ -20,6 +20,7 @@ final class ModuleHub {
     let drives: DrivesService
     let mirror = MirrorService()
     let unlock: UnlockService
+    let privacy: PrivacyService
 
     private let prefs = Preferences.shared
     private weak var controller: IslandController?
@@ -39,6 +40,7 @@ final class ModuleHub {
         lidGuard = LidGuard(agents: agents)
         drives = DrivesService(controller: controller)
         unlock = UnlockService(controller: controller)
+        privacy = PrivacyService(controller: controller, mirror: mirror)
         self.controller = controller
         // Closing on the mirror: freeze its last frame so the picture
         // shrinks into the notch instead of a blank panel.
@@ -67,6 +69,7 @@ final class ModuleHub {
         battery.start()
         unlock.start()
         drives.start()
+        privacy.start()
         toggle(prefs.$hudEnabled) { $0 ? $1.hud.start() : $1.hud.stop() }
         toggle(prefs.$bluetoothEnabled) { $0 ? $1.bluetooth.start() : $1.bluetooth.stop() }
         toggle(prefs.$calendarEnabled) { $0 ? $1.calendar.start() : $1.calendar.stop() }

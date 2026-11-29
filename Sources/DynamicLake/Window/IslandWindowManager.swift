@@ -265,6 +265,14 @@ final class IslandWindowManager {
             return
         }
         guard swipeAxis == 2 else { return }
+        // Sideways across the music wings: skip tracks, one per swipe.
+        if !canStepTabs, controller.state == .compact, controller.primary?.id == .nowPlaying {
+            guard abs(swipeDX) > 60, abs(swipeDX) > abs(swipeDY) * 1.5 else { return }
+            swipeDone = true
+            Haptics.tap()
+            if swipeDX < 0 { modules.nowPlaying.previous() } else { modules.nowPlaying.next() }
+            return
+        }
         // The first switch comes quickly; carrying on the same way needs a
         // longer stretch per extra tab, so a long swipe jumps several but a
         // normal one never skips by accident. A reversal counts from the turn.

@@ -19,6 +19,8 @@ final class LidGuard {
     private static let clamshellMessage: UInt32 = 0xE003_4100
     /// Set while lid sleep is off, so a crash can be undone on next launch.
     private static let heldKey = "lidGuardHeld"
+    /// kIOMessageCanSystemSleep and kIOMessageSystemWillSleep: both wait for an answer.
+    private static let sleepQueries: Set<UInt32> = [0xE000_0270, 0xE000_0280]
 
     private let prefs = Preferences.shared
     private var cancellables: Set<AnyCancellable> = []
@@ -115,7 +117,8 @@ final class LidGuard {
         guard closed != lidClosed else { return }
         lidClosed = closed
         islandLog.info("lid guard: lid \(closed ? "closed" : "opened", privacy: .public) holding=\(self.holding)")
-        if closed, holding {
+        // With a monitor attached the Mac carries on there as usual: no chime.
+        if closed, holding, !Self.hasExternalDisplay() {
             playChime()
         }
         updateBatteryTimer()
@@ -188,6 +191,20 @@ final class LidGuard {
         if r != KERN_SUCCESS { islandLog.error("lid guard: clamshell call failed \(r)") }
     }
 
+    private func allowSleep(_ arg: UnsafeMutableRawPointer?) {
+        if connection == 0, IOServiceOpen(root, mach_task_self_, 0, &connection) != KERN_SUCCESS { return }
+        let r = IOAllowPowerChange(connection, Int(bitPattern: arg))
+        if r != KERN_SUCCESS { islandLog.error("lid guard: sleep ack failed \(r)") }
+    }
+
+    private static func hasExternalDisplay() -> Bool {
+        NSScreen.screens.contains { screen in
+            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+            else { return false }
+            return CGDisplayIsBuiltin(id) == 0
+        }
+    }
+
     private static func readLidClosed(_ root: io_service_t) -> Bool {
         let v = IORegistryEntryCreateCFProperty(root, kAppleClamshellStateKey as NSString as CFString, nil, 0)?
             .takeRetainedValue()
@@ -200,10 +217,17 @@ final class LidGuard {
         IONotificationPortSetDispatchQueue(port, .main)
         let refcon = Unmanaged.passUnretained(self).toOpaque()
         IOServiceAddInterestNotification(port, root, kIOGeneralInterest, { refcon, _, type, arg in
-            guard type == LidGuard.clamshellMessage, let refcon else { return }
-            let closed = (Int(bitPattern: arg) & 1) != 0
+            guard let refcon else { return }
             let me = Unmanaged<LidGuard>.fromOpaque(refcon).takeUnretainedValue()
-            MainActor.assumeIsolated { me.lidChanged(closed: closed) }
+            MainActor.assumeIsolated {
+                if type == LidGuard.clamshellMessage {
+                    me.lidChanged(closed: (Int(bitPattern: arg) & 1) != 0)
+                } else if LidGuard.sleepQueries.contains(type) {
+                    // Watching the root domain also signs us up for sleep
+                    // queries; say yes at once or sleep waits 15s on us.
+                    me.allowSleep(arg)
+                }
+            }
         }, refcon, &notifier)
     }
 }

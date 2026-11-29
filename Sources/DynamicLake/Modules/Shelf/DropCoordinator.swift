@@ -27,13 +27,22 @@ struct DropLayout {
 
     var leftWidth: CGFloat { ((inner.width - Self.gap) * Self.leftFraction).rounded() }
 
-    var shareTile: CGRect {
-        CGRect(x: inner.minX, y: inner.minY, width: leftWidth, height: (inner.height - Self.tileGap) / 2)
+    /// AirDrop, Share and Hold, stacked in the left column.
+    private func tile(_ row: Int) -> CGRect {
+        let h = (inner.height - Self.tileGap * 2) / 3
+        return CGRect(x: inner.minX, y: inner.minY + CGFloat(row) * (h + Self.tileGap), width: leftWidth, height: h)
     }
 
-    var holdTile: CGRect {
-        let h = (inner.height - Self.tileGap) / 2
-        return CGRect(x: inner.minX, y: inner.minY + h + Self.tileGap, width: leftWidth, height: h)
+    var airDropTile: CGRect { tile(0) }
+    var shareTile: CGRect { tile(1) }
+    var holdTile: CGRect { tile(2) }
+
+    func tile(for mode: DropCoordinator.Mode) -> CGRect {
+        switch mode {
+        case .airDrop: airDropTile
+        case .share: shareTile
+        case .hold: holdTile
+        }
     }
 
     var zone: CGRect {
@@ -50,15 +59,35 @@ struct DropLayout {
 /// Shelf, or handed to a sharing service).
 @MainActor
 final class DropCoordinator: ObservableObject {
-    enum Mode: Equatable {
-        case share, hold
+    enum Mode: Equatable, CaseIterable {
+        case airDrop, share, hold
 
-        var tint: Color { self == .share ? Color(nsColor: .systemBlue) : Color(nsColor: .systemOrange) }
-        var symbol: String { self == .share ? "square.and.arrow.up" : "tray.and.arrow.down" }
-        var title: String { self == .share ? "Share" : "Hold" }
+        var tint: Color {
+            switch self {
+            case .airDrop: Color(nsColor: .systemCyan)
+            case .share: Color(nsColor: .systemBlue)
+            case .hold: Color(nsColor: .systemOrange)
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .airDrop: "dot.radiowaves.up.forward"
+            case .share: "square.and.arrow.up"
+            case .hold: "tray.and.arrow.down"
+            }
+        }
+        var title: String {
+            switch self {
+            case .airDrop: "AirDrop"
+            case .share: "Share"
+            case .hold: "Hold"
+            }
+        }
     }
 
-    enum Target: Equatable { case share, hold, zone }
+    enum Target: Equatable {
+        case tile(Mode), zone
+    }
 
     enum Phase: Equatable {
         /// Waiting; nothing over the island yet.
@@ -117,6 +146,7 @@ final class DropCoordinator: ObservableObject {
     }
 
     private var dropLayout: DropLayout { DropLayout(layout: controller.layout) }
+    private static let tileSlack = DropLayout.tileGap / 2
 
     // MARK: Drag lifecycle (from the window manager's global monitors)
 
@@ -182,19 +212,15 @@ final class DropCoordinator: ObservableObject {
         guard controller.state == .drop, !internalDrag,
               phase == .idle || phase == .hovering else { return [] }
         let l = dropLayout
-        let target: Target? =
-            l.shareTile.insetBy(dx: -5, dy: -4).contains(p) ? .share :
-            l.holdTile.insetBy(dx: -5, dy: -4).contains(p) ? .hold :
-            l.island.contains(p) ? .zone : nil
+        // Tiles get a few points of slack (half the gap between them).
+        let tile = Mode.allCases.first { l.tile(for: $0).insetBy(dx: -5, dy: -Self.tileSlack).contains(p) }
+        let target: Target? = tile.map { .tile($0) } ?? (l.island.contains(p) ? .zone : nil)
         if target != hovered {
             withAnimation(Motion.small) {
                 hovered = target
-                if target == .share { mode = .share }
-                if target == .hold { mode = .hold }
+                if let tile { mode = tile }
             }
-            if target == .share || target == .hold {
-                Haptics.tap()
-            }
+            if tile != nil { Haptics.tap() }
         }
         if phase != .hovering { phase = .hovering }
         return target == nil ? [] : .copy
@@ -206,7 +232,7 @@ final class DropCoordinator: ObservableObject {
 
     func performDrop(_ pb: NSPasteboard, at p: CGPoint) -> Bool {
         guard controller.state == .drop, let raw = ShelfCapture.read(pb) else { return false }
-        let chosen: Mode = hovered == .share ? .share : hovered == .hold ? .hold : (mode ?? .hold)
+        let chosen: Mode = if case .tile(let m) = hovered { m } else { mode ?? .hold }
         releaseTask?.cancel()
         dragActive = false
         withAnimation(Motion.small) {
@@ -228,6 +254,21 @@ final class DropCoordinator: ObservableObject {
                 self.store.ingest(raw, source: .held, app: nil, copyToClipboard: true)
                 withAnimation(Motion.bouncy) { self.phase = .saved }
                 self.controller.setHold(.drop, false)
+            case .airDrop:
+                // Straight to AirDrop's own sheet; if it can't take these, the
+                // share row instead.
+                self.shareItems = raw.shareItems
+                if let airDrop = NSSharingService(named: .sendViaAirDrop),
+                   airDrop.canPerform(withItems: self.shareItems) {
+                    withAnimation(Motion.bouncy) { self.phase = .sharing }
+                    self.controller.setHold(.drop, false)
+                    self.share(with: airDrop)
+                } else {
+                    self.shareServices = Self.services(for: self.shareItems)
+                    withAnimation(Motion.bouncy) { self.phase = .sharing }
+                    self.controller.setHold(.sharePicker, true)
+                    self.controller.setHold(.drop, false)
+                }
             case .share:
                 self.shareItems = raw.shareItems
                 self.shareServices = Self.services(for: self.shareItems)

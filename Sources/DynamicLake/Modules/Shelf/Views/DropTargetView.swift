@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The island while something is dragged towards it: Share and Hold tiles on
-/// the left (30 %), the drop zone on the right (70 %). On appear the zone
+/// The island while something is dragged towards it: AirDrop, Share and
+/// Hold tiles on the left (30 %), the drop zone on the right (70 %). On appear the zone
 /// starts full width and springs aside as the tiles slide in ("split").
 struct DropTargetView: View {
     @ObservedObject var drop: DropCoordinator
@@ -16,18 +16,16 @@ struct DropTargetView: View {
         let zone = isSplit ? l.zone : l.inner
 
         ZStack(alignment: .topLeading) {
-            OptionTile(mode: .share, drop: drop)
-                .frame(width: l.shareTile.width, height: l.shareTile.height)
-                .offset(x: l.shareTile.minX - (isSplit ? 0 : 24), y: l.shareTile.minY)
-                .opacity(isSplit ? 1 : 0)
-                .blur(radius: isSplit ? 0 : 6)
-
-            OptionTile(mode: .hold, drop: drop)
-                .frame(width: l.holdTile.width, height: l.holdTile.height)
-                .offset(x: l.holdTile.minX - (isSplit ? 0 : 24), y: l.holdTile.minY)
-                .opacity(isSplit ? 1 : 0)
-                .blur(radius: isSplit ? 0 : 6)
-                .animation(Motion.bouncy.delay(0.05), value: isSplit)
+            ForEach(Array(DropCoordinator.Mode.allCases.enumerated()), id: \.offset) { i, mode in
+                let t = l.tile(for: mode)
+                OptionTile(mode: mode, drop: drop)
+                    .frame(width: t.width, height: t.height)
+                    .offset(x: t.minX - (isSplit ? 0 : 24), y: t.minY)
+                    .opacity(isSplit ? 1 : 0)
+                    .blur(radius: isSplit ? 0 : 6)
+                    // Each tile slides in a beat after the one above it.
+                    .animation(Motion.bouncy.delay(Double(i) * 0.04), value: isSplit)
+            }
 
             DropZone(drop: drop)
                 .frame(width: zone.width, height: zone.height)
@@ -48,7 +46,7 @@ private struct OptionTile: View {
     @ObservedObject var drop: DropCoordinator
 
     var body: some View {
-        let hovered = drop.hovered == (mode == .share ? .share : .hold)
+        let hovered = drop.hovered == .tile(mode)
         let chosen = drop.mode == mode
         let dimmed = drop.mode != nil && !chosen
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -111,12 +109,19 @@ private struct DropZone: View {
         switch drop.phase {
         case .idle, .hovering:
             if let mode = drop.mode {
-                prompt(symbol: mode == .share ? "square.and.arrow.up.on.square" : "tray.and.arrow.down.fill",
-                       title: "Drop to \(mode.title)",
-                       subtitle: mode == .share ? "Then choose AirDrop, Mail…" : "Kept on your Shelf",
-                       tint: mode.tint)
+                switch mode {
+                case .airDrop:
+                    prompt(symbol: "dot.radiowaves.up.forward", title: "Drop to AirDrop",
+                           subtitle: "Then choose who to send it to", tint: mode.tint)
+                case .share:
+                    prompt(symbol: "square.and.arrow.up.on.square", title: "Drop to Share",
+                           subtitle: "Then choose Mail, Messages…", tint: mode.tint)
+                case .hold:
+                    prompt(symbol: "tray.and.arrow.down.fill", title: "Drop to Hold",
+                           subtitle: "Kept on your Shelf", tint: mode.tint)
+                }
             } else {
-                prompt(symbol: "hand.point.left", title: "Hover Share or Hold",
+                prompt(symbol: "hand.point.left", title: "Choose AirDrop, Share or Hold",
                        subtitle: "Or drop here to hold", tint: .white.opacity(0.7))
             }
         case .absorbing:
