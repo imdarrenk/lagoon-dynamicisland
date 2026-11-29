@@ -104,13 +104,8 @@ final class DrivesService: ObservableObject {
                 DrivesService.diskChanged(disk)
             }, nil)
         }
-        // Clicking the "connected" peek opens the drive in Finder.
-        controller.setPeekTapAction(.drive) { [weak self] in
-            guard let self, self.event == .connected, let d = self.current,
-                  self.drives.contains(where: { $0.id == d.id }) else { return false }
-            self.open(d)
-            return true
-        }
+        // Clicking the "connected" peek opens the island on the Drives tab
+        // (IslandController.expand picks it from the peek).
         // Already attached at launch: listed, but no peek.
         let keys: [URLResourceKey] = [.volumeNameKey]
         drives = (FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys,

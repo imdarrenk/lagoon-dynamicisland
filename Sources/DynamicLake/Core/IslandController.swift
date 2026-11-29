@@ -1440,7 +1440,7 @@ final class IslandController: ObservableObject {
                           [.battery, .device, .hud, .drive].contains(self.peekActivity) {
                     // Hovering a charging / device / volume / drive peek
                     // holds it (the volume one turns into a slider; a click
-                    // on the drive one opens it) instead of expanding.
+                    // on the drive one opens the Drives tab) instead of expanding.
                     self.peekTask?.cancel()
                     self.peekTask = nil
                 } else if self.prefs.expandOnHover, self.state == .idle {
