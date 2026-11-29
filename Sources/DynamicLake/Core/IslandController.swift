@@ -18,9 +18,10 @@ enum IslandState: Int, Comparable {
 }
 
 enum IslandTab: String, CaseIterable, Identifiable {
-    case mirror, nowPlaying, shelf, calendar, drives, agents
-    /// Live tabs: in the bar only while their activity is running.
-    case battery, device, download
+    /// Live tabs, leftmost: in the bar only while their activity is running
+    /// (Drives only while a drive is connected).
+    case battery, device, download, drives
+    case mirror, nowPlaying, shelf, calendar, agents
     var id: String { rawValue }
 
     var symbol: String {
