@@ -52,9 +52,7 @@ private struct OptionTile: View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
 
         HStack(spacing: 8) {
-            Image(systemName: mode.symbol)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(chosen ? mode.tint : .white.opacity(0.75))
+            ModeIcon(mode: mode, size: 14, color: chosen ? mode.tint : .white.opacity(0.75))
                 .frame(width: 18)
             Text(mode.title)
                 .font(.system(size: 12, weight: .semibold))
@@ -111,7 +109,7 @@ private struct DropZone: View {
             if let mode = drop.mode {
                 switch mode {
                 case .airDrop:
-                    prompt(symbol: "dot.radiowaves.up.forward", title: "Drop to AirDrop",
+                    prompt(symbol: nil, title: "Drop to AirDrop",
                            subtitle: "Then choose who to send it to", tint: mode.tint)
                 case .share:
                     prompt(symbol: "square.and.arrow.up.on.square", title: "Drop to Share",
@@ -134,12 +132,17 @@ private struct DropZone: View {
         }
     }
 
-    private func prompt(symbol: String, title: String, subtitle: String, tint: Color) -> some View {
+    /// `symbol: nil` draws the AirDrop glyph.
+    private func prompt(symbol: String?, title: String, subtitle: String, tint: Color) -> some View {
         VStack(spacing: 5) {
-            Image(systemName: symbol)
-                .font(.system(size: 20, weight: .medium))
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(tint)
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 20, weight: .medium))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(tint)
+            } else {
+                AirDropGlyph(color: tint).frame(width: 22, height: 22)
+            }
             Text(title)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.92))
@@ -149,6 +152,69 @@ private struct DropZone: View {
                 .foregroundStyle(.white.opacity(0.45))
         }
         .padding(.horizontal, 10)
+    }
+}
+
+/// A mode's icon: SF Symbols for Share and Hold, the drawn glyph for AirDrop.
+private struct ModeIcon: View {
+    let mode: DropCoordinator.Mode
+    let size: CGFloat
+    let color: Color
+
+    var body: some View {
+        if mode == .airDrop {
+            AirDropGlyph(color: color).frame(width: size + 4, height: size + 4)
+        } else {
+            Image(systemName: mode.symbol)
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(color)
+        }
+    }
+}
+
+/// The AirDrop mark without its tile: an outer ring, an inner ring and a
+/// dot, the rings opening downwards in a V. Thin gaps keep the three
+/// parts apart; each gets brighter towards the centre, like the icon.
+struct AirDropGlyph: View {
+    let color: Color
+
+    var body: some View {
+        ZStack {
+            OpenRing(outer: 1, inner: 0.7).fill(color.opacity(0.4))
+            OpenRing(outer: 0.6, inner: 0.33).fill(color.opacity(0.7))
+            Circle().fill(color).scaleEffect(0.24)
+        }
+        .aspectRatio(1, contentMode: .fit)
+    }
+}
+
+/// A ring with a V cut out of the bottom, the V's apex at the centre.
+private struct OpenRing: Shape {
+    /// Radii as fractions of the half-width.
+    let outer: CGFloat
+    let inner: CGFloat
+    /// Half the V's opening, in degrees.
+    var gap: Double = 28
+
+    func path(in rect: CGRect) -> Path {
+        let c = CGPoint(x: rect.midX, y: rect.midY)
+        let half = min(rect.width, rect.height) / 2
+        // y-down: 90° points straight down. Walk round the long way from
+        // one side of the V to the other, out along the outer edge and
+        // back along the inner.
+        let start = 90 + gap, end = 450 - gap
+        var angles = Array(stride(from: start, to: end, by: 4))
+        angles.append(end)
+        func point(_ a: Double, _ r: CGFloat) -> CGPoint {
+            let rad = a * .pi / 180
+            return CGPoint(x: c.x + r * cos(rad), y: c.y + r * sin(rad))
+        }
+        var p = Path()
+        p.move(to: point(start, half * outer))
+        for a in angles { p.addLine(to: point(a, half * outer)) }
+        for a in angles.reversed() { p.addLine(to: point(a, half * inner)) }
+        p.closeSubpath()
+        return p
     }
 }
 

@@ -375,8 +375,9 @@ final class IslandController: ObservableObject {
     /// A close waiting one frame for the glass to step aside.
     private var pendingClose: Task<Void, Never>?
 
-    /// States whose body turns to glass once settled: open, and peeking.
-    static func glassy(_ s: IslandState) -> Bool { s == .expanded || s == .peek }
+    /// States whose body turns to glass once settled: open, peeking, and
+    /// the drop panel.
+    static func glassy(_ s: IslandState) -> Bool { s == .expanded || s == .peek || s == .drop }
 
     private func holdGlassUntilSettled(delay: Double = Motion.glassSettle) {
         glassTask?.cancel()

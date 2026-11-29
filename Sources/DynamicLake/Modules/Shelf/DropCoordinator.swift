@@ -64,8 +64,8 @@ final class DropCoordinator: ObservableObject {
 
         var tint: Color {
             switch self {
-            case .airDrop: Color(nsColor: .systemCyan)
-            case .share: Color(nsColor: .systemBlue)
+            case .airDrop: Color(nsColor: .systemBlue)
+            case .share: Color(nsColor: .systemCyan)
             case .hold: Color(nsColor: .systemOrange)
             }
         }
