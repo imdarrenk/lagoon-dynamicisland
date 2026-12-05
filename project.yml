@@ -1,24 +1,24 @@
 # XcodeGen spec — only needed if you install Xcode later:
-#   xcodegen generate && open DynamicLake.xcodeproj
-name: DynamicLake
+#   xcodegen generate && open Lagoon.xcodeproj
+name: Lagoon
 options:
-  bundleIdPrefix: app.dynamiclake
+  bundleIdPrefix: app.lagoon
   deploymentTarget:
     macOS: "26.0"
 targets:
-  DynamicLake:
+  Lagoon:
     type: application
     platform: macOS
     sources:
-      - Sources/DynamicLake
+      - Sources/Lagoon
     info:
       path: Support/Info.plist
     entitlements:
-      path: Support/DynamicLake.entitlements
+      path: Support/Lagoon.entitlements
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.dynamiclake.DynamicLake
-        PRODUCT_NAME: DynamicLake
+        PRODUCT_BUNDLE_IDENTIFIER: app.lagoon.Lagoon
+        PRODUCT_NAME: Lagoon
         SWIFT_VERSION: "5.0"
         ENABLE_HARDENED_RUNTIME: YES
         CODE_SIGN_IDENTITY: "-"

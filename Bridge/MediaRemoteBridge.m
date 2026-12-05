@@ -1,5 +1,5 @@
 // MediaRemoteBridge: a tiny dylib that /usr/bin/perl loads to talk to the
-// private MediaRemote framework on Dynamic Lake's behalf.
+// private MediaRemote framework on Lagoon's behalf.
 //
 // PRIVATE API RISK: since macOS 15.4, MediaRemote only answers processes with
 // Apple's entitlements. /usr/bin/perl is an Apple platform binary, so code it
@@ -170,7 +170,7 @@ void dl_stream(void *unusedInterpreter, void *unusedCV) {
             fflush(stdout);
             exit(2);
         }
-        gQueue = dispatch_queue_create("app.dynamiclake.mediaremote", DISPATCH_QUEUE_SERIAL);
+        gQueue = dispatch_queue_create("app.lagoon.mediaremote", DISPATCH_QUEUE_SERIAL);
         MRRegister(gQueue);
 
         NSArray *names = @[@"kMRMediaRemoteNowPlayingInfoDidChangeNotification",

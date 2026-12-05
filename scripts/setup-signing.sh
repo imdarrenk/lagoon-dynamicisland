@@ -1,6 +1,6 @@
 #!/bin/zsh
 # One-time: creates a local, self-signed code-signing identity called
-# "Dynamic Lake Local" in your login keychain.
+# "Lagoon Local" in your login keychain.
 #
 # Why: macOS ties privacy permissions (Accessibility, Automation, …) to the
 # app's signature. Ad-hoc signatures change on every build, so you would have
@@ -8,7 +8,7 @@
 # It is only trusted for code signing on this Mac and is never uploaded anywhere.
 set -euo pipefail
 
-NAME="Dynamic Lake Local"
+NAME="Lagoon Local"
 if security find-identity -p codesigning | grep -q "\"$NAME\""; then
   echo "✓ \"$NAME\" already exists"; exit 0
 fi
@@ -32,10 +32,10 @@ EOF
 openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
   -keyout "$TMP/key.pem" -out "$TMP/cert.pem" -config "$TMP/cert.cnf" >/dev/null 2>&1
 openssl pkcs12 -export -inkey "$TMP/key.pem" -in "$TMP/cert.pem" \
-  -out "$TMP/id.p12" -passout pass:dynamiclake -legacy 2>/dev/null \
+  -out "$TMP/id.p12" -passout pass:lagoon -legacy 2>/dev/null \
   || openssl pkcs12 -export -inkey "$TMP/key.pem" -in "$TMP/cert.pem" \
-       -out "$TMP/id.p12" -passout pass:dynamiclake
+       -out "$TMP/id.p12" -passout pass:lagoon
 
 security import "$TMP/id.p12" -k ~/Library/Keychains/login.keychain-db \
-  -P dynamiclake -T /usr/bin/codesign
+  -P lagoon -T /usr/bin/codesign
 echo "✓ created \"$NAME\". Rebuild with scripts/build-app.sh"

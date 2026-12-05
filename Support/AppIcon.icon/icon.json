@@ -1,0 +1,116 @@
+{
+  "fill-specializations" : [
+    {
+      "value" : {
+        "solid" : "display-p3:0.86275,0.88235,1.00000,1.00000"
+      }
+    },
+    {
+      "appearance" : "dark",
+      "value" : {
+        "solid" : "display-p3:0.04314,0.05098,0.10196,1.00000"
+      }
+    }
+  ],
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "glass" : true,
+          "image-name" : "Play.png",
+          "name" : "Play"
+        }
+      ],
+      "name" : "Play",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.5
+      }
+    },
+    {
+      "layers" : [
+        {
+          "glass" : true,
+          "image-name" : "Player.png",
+          "name" : "Player"
+        },
+        {
+          "glass" : true,
+          "image-name" : "Artwork.png",
+          "name" : "Artwork"
+        }
+      ],
+      "name" : "Player",
+      "shadow" : {
+        "kind" : "layer-color",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.20000000000000001
+      }
+    },
+    {
+      "layers" : [
+        {
+          "glass" : true,
+          "image-name-specializations" : [
+            {
+              "value" : "Island-Light.png"
+            },
+            {
+              "appearance" : "dark",
+              "value" : "Island-Dark.png"
+            }
+          ],
+          "name" : "Island"
+        }
+      ],
+      "name" : "Island",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.59999999999999998
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.34999999999999998
+      }
+    },
+    {
+      "hidden-specializations" : [
+        {
+          "value" : false
+        },
+        {
+          "appearance" : "tinted",
+          "value" : true
+        }
+      ],
+      "layers" : [
+        {
+          "glass" : false,
+          "image-name-specializations" : [
+            {
+              "value" : "Background-Light.png"
+            },
+            {
+              "appearance" : "dark",
+              "value" : "Background-Dark.png"
+            }
+          ],
+          "name" : "Background"
+        }
+      ],
+      "name" : "Background"
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : [
+      "macOS"
+    ]
+  }
+}

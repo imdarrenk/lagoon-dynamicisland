@@ -2,15 +2,15 @@
 import PackageDescription
 
 let package = Package(
-    name: "DynamicLake",
+    name: "Lagoon",
     platforms: [.macOS("26.0")],
     products: [
-        .executable(name: "DynamicLake", targets: ["DynamicLake"])
+        .executable(name: "Lagoon", targets: ["Lagoon"])
     ],
     targets: [
         .executableTarget(
-            name: "DynamicLake",
-            path: "Sources/DynamicLake",
+            name: "Lagoon",
+            path: "Sources/Lagoon",
             swiftSettings: [
                 .unsafeFlags(["-Osize"], .when(configuration: .release))
             ],
