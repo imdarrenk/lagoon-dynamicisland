@@ -3,6 +3,31 @@
 A native macOS menu bar app that turns the MacBook notch into an interactive Dynamic Island.
 Swift + SwiftUI/AppKit, macOS 26+, Apple Silicon, no third-party dependencies.
 
+## Install
+
+Lagoon needs a Mac with a notch, Apple silicon and macOS 26 or later.
+
+1. Download `Lagoon-<version>.zip` from [Releases](https://github.com/imdarrenk/dynamic-lake/releases/latest) and open it.
+2. Drag **Lagoon** to your Applications folder.
+3. Lagoon isn't notarized by Apple yet, so macOS blocks it the first time. To allow it, run this once in Terminal:
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/Lagoon.app
+   ```
+
+   Or open it, click **Done**, then go to **System Settings › Privacy & Security** and click **Open Anyway**.
+4. Open Lagoon. The first-launch tour asks for the permissions each feature needs.
+
+## Share a build
+
+```bash
+scripts/package.sh
+```
+
+This makes `dist/Lagoon-<version>.zip`. Attach it to a new release on GitHub (**Releases › Draft a new release**). Raise `CFBundleShortVersionString` in `Support/Info.plist` for each release.
+
+With an Apple Developer account, set `LAGOON_DEVELOPER_ID` and `LAGOON_NOTARY_PROFILE` to sign and notarize it, so it opens without step 3. The top of `scripts/package.sh` shows how.
+
 ## Build & run (no Xcode needed)
 
 ```bash
