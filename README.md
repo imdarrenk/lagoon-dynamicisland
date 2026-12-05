@@ -3,20 +3,62 @@
 A native macOS menu bar app that turns the MacBook notch into an interactive Dynamic Island.
 Swift + SwiftUI/AppKit, macOS 26+, Apple Silicon, no third-party dependencies.
 
-## Install
+## Download & install
 
-Lagoon needs a Mac with a notch, Apple silicon and macOS 26 or later.
+**You'll need** a MacBook with a notch, Apple silicon (M1 or later) and macOS 26 or later.
 
-1. Download `Lagoon-<version>.zip` from [Releases](https://github.com/imdarrenk/dynamic-lake/releases/latest) and open it.
-2. Drag **Lagoon** to your Applications folder.
-3. Lagoon isn't notarized by Apple yet, so macOS blocks it the first time. To allow it, run this once in Terminal:
+1. Go to [Releases](https://github.com/imdarrenk/lagoon-dynamicisland/releases/latest) and download **Lagoon-&lt;version&gt;.zip** under Assets.
+2. Open the zip from your Downloads folder. Safari usually unzips it for you.
+3. Drag **Lagoon** into your **Applications** folder.
+4. Allow it to open. Lagoon isn't notarized by Apple yet, so macOS stops it the first time with "Apple could not verify…". Either:
+   - **Terminal:** run this once, then open Lagoon normally:
 
-   ```bash
-   xattr -dr com.apple.quarantine /Applications/Lagoon.app
-   ```
+     ```bash
+     xattr -dr com.apple.quarantine /Applications/Lagoon.app
+     ```
 
-   Or open it, click **Done**, then go to **System Settings › Privacy & Security** and click **Open Anyway**.
-4. Open Lagoon. The first-launch tour asks for the permissions each feature needs.
+   - **System Settings:** open Lagoon, click **Done**, go to **System Settings › Privacy & Security**, scroll down and click **Open Anyway**, then confirm.
+5. Follow the welcome tour. It turns on Open at Login and asks for each permission only when it's needed.
+
+### Permissions
+
+| Permission | Used for | Without it |
+| --- | --- | --- |
+| Accessibility | Showing volume, brightness and keyboard backlight in the island | The usual system HUD appears instead |
+| Calendars | The Calendar tab and meeting heads-ups | The Calendar tab stays empty |
+| Camera | Mirror, only while it's open | Mirror is unavailable |
+
+You can change these at any time in **System Settings › Privacy & Security**.
+
+### Updating
+
+Download the newer zip, quit Lagoon (menu bar icon › **Quit Lagoon**), replace the copy in Applications and repeat step 4. Your settings and Shelf are kept.
+
+### Uninstalling
+
+Quit Lagoon and move it to the Trash. To remove its data too, delete `~/Library/Application Support/Lagoon`.
+
+## Using Lagoon
+
+Lagoon lives in the notch and in the menu bar.
+
+**The island**
+- **Hover** over the notch to peek at what's happening.
+- **Click** to open the full panel. Click outside it, or move away, to close it.
+- **Swipe with two fingers** sideways on the open panel to switch tabs, or click a tab icon.
+- **Right-click** an activity to hide it until it changes, hide it for an hour, or mute a music app.
+
+**Tabs**
+- **Now Playing:** artwork, playback controls, scrubbing and AirPlay for Music, Spotify and other players. Click the title to open the app that's playing.
+- **Shelf:** drag files onto the notch to hold them. Drop on **Share** to AirDrop or share them. Drag them back out whenever you need them.
+- **Calendar:** today's events and a month view. Lagoon gives you a heads-up 10 minutes before a meeting.
+- **Mirror:** a quick camera check before a call.
+- **Claude Code:** see when your Claude Code sessions are working or waiting, and an estimate of your plan usage.
+- **Live tabs** such as Battery, Bluetooth, Downloads and Drives appear while they're relevant: charging, AirPods connecting, a download in progress, or a drive plugged in.
+
+**Clipboard history.** Press **⌃⌘V** anywhere to see what you've copied recently, then click an item to copy it again. You can change the shortcut in Settings.
+
+**Settings.** Click the menu bar icon › **Settings…** (⌘,), or open Lagoon again from Applications. You can choose which activities appear, the island's height, and more.
 
 ## Share a build
 
