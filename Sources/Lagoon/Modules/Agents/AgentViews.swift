@@ -4,25 +4,276 @@ import SwiftUI
 let agentOrange = Color(red: 0.85, green: 0.47, blue: 0.34)
 private let waitAmber = Color(red: 1, green: 0.72, blue: 0.25)
 
-/// The agent's mark: a burst that turns while it works and settles when idle.
-/// The turn and pulse run in Core Animation (a layer animation the window
-/// server plays), not a per-frame SwiftUI timeline, so working costs the app
-/// next to nothing.
+/// The agent's mark: Clawd, the pixel critter. Idle, it stands still.
+/// While Claude works it acts out scenes (hop, think, walk, run, moonwalk,
+/// spin, magic, levitate, dance, type, wave, chat), in a fresh order each
+/// time work starts, with a life of its own in between: blinks, happy ^ ^
+/// eyes, glances, and a sway that shades the side turned away.
+///
+/// The scenes and pose vocabulary are adapted from clawd-actor by Brian
+/// Huang (MIT), redrawn for square pixels and without props, which would
+/// be too small to read beside the notch.
 struct AgentMark: View {
     var working: Bool
     var size: CGFloat = 16
     var color: Color = agentOrange
 
+    /// New each time work starts, so each run picks a different routine.
+    private let seed = State(initialValue: Int.random(in: 0..<1_000_000))
+
+    static let fps = 6.0
+    /// Frames per scene: 8 seconds.
+    static let sceneLength = 48
+
+    /// Screen points per critter pixel, kept to half points so edges stay
+    /// sharp on Retina.
+    private var unit: CGFloat { max(1, (size / 8.5 * 2).rounded(.down) / 2) }
+
     var body: some View {
-        let ns = NSColor(color)
-        SpinningLayer(key: "asterisk|\(size)|\(ns)", image: {
-            NSImage(systemSymbolName: "asterisk", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: size, weight: .heavy)
-                    .applying(.init(paletteColors: [ns])))
-        }, period: 360.0 / 70, pulse: true, spinning: working && !Motion.reduceMotion)
-            .frame(width: size + 4, height: size + 4)
-            .accessibilityHidden(true)
+        Group {
+            if working && !Motion.reduceMotion {
+                TimelineView(.periodic(from: .now, by: 1 / Self.fps)) { ctx in
+                    let f = Int(ctx.date.timeIntervalSinceReferenceDate * Self.fps)
+                    let k = f / Self.sceneLength
+                    critter(Critter.pose(Self.scene(seed.wrappedValue, k), f))
+                }
+            } else {
+                critter(Critter.Pose(eyes: .open, legs: .stand, shade: .front))
+            }
+        }
+        .frame(width: unit * CGFloat(Critter.cols), height: unit * CGFloat(Critter.rows))
+        .onChange(of: working) { _, now in
+            if now { seed.wrappedValue = Int.random(in: 0..<1_000_000) }
+        }
+        .accessibilityHidden(true)
     }
+
+    private func critter(_ p: Critter.Pose) -> some View {
+        let unit = unit
+        return Canvas { ctx, sz in
+            Critter.draw(p, in: &ctx, size: sz, unit: unit, color: color)
+        }
+    }
+
+    /// The scene for slot k: a hash of the run's seed, never the same
+    /// scene twice in a row.
+    static func scene(_ seed: Int, _ k: Int) -> Critter.Scene {
+        let all = Critter.Scene.allCases
+        func pick(_ k: Int) -> Int {
+            var h = UInt64(truncatingIfNeeded: seed) &+ UInt64(truncatingIfNeeded: k) &* 0x9E37_79B9_7F4A_7C15
+            h ^= h >> 31; h &*= 0xBF58_476D_1CE4_E5B9; h ^= h >> 29
+            return Int(h % UInt64(all.count))
+        }
+        var m = pick(k)
+        if k > 0, m == pick(k - 1) { m = (m + 1) % all.count }
+        return all[m]
+    }
+}
+
+/// Clawd on a 16 × 10 grid of square pixels: an 8 × 6 body with two-pixel
+/// arms and four legs, two columns of room each side to wander, and a row
+/// above for hops.
+enum Critter {
+    static let cols = 16, rows = 10
+
+    enum Eyes { case open, blink, smile, left, right }
+    /// Which arm is raised a pixel.
+    enum Arms { case down, up, left, right }
+    enum Legs { case stand, a, b, curl, tuck }
+    /// The side turned away from us, in shadow.
+    enum Shade { case left, right, front }
+
+    struct Pose {
+        var x = 0
+        /// 1 hops a row up; -1 squashes flat, legs out of sight.
+        var lift = 0
+        var eyes: Eyes? = nil
+        var arms: Arms = .down
+        var legs: Legs? = nil
+        var shade: Shade? = nil
+    }
+
+    enum Scene: CaseIterable {
+        case idle, think, walk, run, moonwalk, spin, magic, levitate, dance, type, wave, say
+    }
+
+    // MARK: Scenes
+
+    static func pose(_ scene: Scene, _ t: Int) -> Pose {
+        var p = Pose()
+        switch scene {
+        case .idle:
+            // A little hop, a squashed landing, a happy face.
+            let q = t % 24
+            p.lift = q == 10 ? 1 : (q == 11 || q == 12) ? -1 : 0
+            if q >= 9 && q <= 16 { p.eyes = .smile }
+        case .think:
+            p.arms = t % 16 < 8 ? .down : .right
+            p.eyes = t % 16 < 8 ? .left : .right
+            if t % 16 == 12 { p.eyes = .blink }
+        case .walk:
+            let right = goingRight(t, 4)
+            p.x = pingPong(t, 4) - 2
+            p.legs = t % 2 == 0 ? .a : .b
+            p.arms = t % 2 == 0 ? .left : .right
+            facing(&p, t, right)
+        case .run:
+            let right = goingRight(t * 2, 4)
+            p.x = pingPong(t * 2, 4) - 2
+            p.legs = t % 2 == 0 ? .a : .b
+            p.lift = t % 4 == 0 ? 1 : 0
+            p.arms = t % 2 == 0 ? .left : .right
+            facing(&p, t, right)
+        case .moonwalk:
+            // Gliding backwards: it faces away from where it goes.
+            let right = goingRight(t, 4)
+            p.x = 2 - pingPong(t, 4)
+            p.legs = t % 2 == 0 ? .a : .b
+            p.arms = .right
+            facing(&p, t, right)
+        case .spin:
+            p.x = t % 2
+            p.arms = [.left, .up, .right, .down][t % 4]
+            p.shade = [Shade.left, .front, .right, .front][t % 4]
+        case .magic:
+            p.arms = .up
+            p.lift = t % 8 < 4 ? 1 : 0
+            p.eyes = t % 8 < 4 ? .smile : nil
+        case .levitate:
+            p.lift = 1
+            p.legs = .tuck
+            p.arms = t % 12 < 6 ? .up : .down
+        case .dance:
+            p.lift = t % 2
+            p.arms = t % 4 < 2 ? .left : .right
+            p.legs = t % 2 == 0 ? .a : .b
+            p.eyes = t % 16 < 10 ? .smile : .open
+            p.shade = t % 4 < 2 ? .left : .right
+        case .type:
+            p.arms = t % 2 == 0 ? .left : .right
+            p.eyes = t % 14 == 0 ? .blink : .open
+            p.shade = .front
+        case .wave:
+            p.eyes = t % 12 < 9 ? .smile : .open
+            p.arms = t % 4 < 2 ? .up : .down
+            p.shade = .front
+        case .say:
+            p.arms = [.down, .right, .down, .left][(t / 3) % 4]
+            p.eyes = t % 18 == 0 ? .blink : .open
+            p.shade = .front
+        }
+        return p
+    }
+
+    private static func pingPong(_ t: Int, _ span: Int) -> Int {
+        let q = t % (span * 2)
+        return q < span ? q : span * 2 - q
+    }
+    private static func goingRight(_ t: Int, _ span: Int) -> Bool { t % (span * 2) < span }
+    private static func facing(_ p: inout Pose, _ t: Int, _ right: Bool) {
+        p.eyes = t % 20 == 0 ? .blink : right ? .right : .left
+        p.shade = right ? .left : .right
+    }
+
+    /// The face when a scene leaves it alone: mostly content, a blink, a
+    /// spell of happy eyes, a look each way.
+    private static func face(_ t: Int) -> Eyes {
+        let q = t % 56
+        if q < 14 { return q == 7 ? .blink : .open }
+        if q < 36 { return .smile }
+        if q < 40 { return .left }
+        if q < 44 { return .right }
+        return q == 49 || q == 51 ? .blink : .open
+    }
+    /// A slow sway: turn one way, face front, turn the other.
+    private static func sway(_ t: Int) -> Shade {
+        let q = t % 16
+        return q < 6 ? .left : q < 8 ? .front : q < 14 ? .right : .front
+    }
+
+    // MARK: Drawing
+
+    static func draw(_ p: Pose, in ctx: inout GraphicsContext, size: CGSize, unit: CGFloat, color: Color) {
+        let eyes = p.eyes ?? face(frameClock)
+        let shade = p.shade ?? sway(frameClock)
+        let legs = p.legs ?? (shade == .front ? .curl : .stand)
+        let ox = ((size.width - unit * CGFloat(cols)) / 2).rounded() + CGFloat(2 + p.x) * unit
+        let oy = ((size.height - unit * CGFloat(rows)) / 2).rounded()
+        func px(_ c: CGFloat, _ r: CGFloat, _ w: CGFloat, _ h: CGFloat, _ fill: Color) {
+            ctx.fill(Path(CGRect(x: ox + c * unit, y: oy + r * unit, width: w * unit, height: h * unit)),
+                     with: .color(fill))
+        }
+        let shadow = Color.black.opacity(0.22)
+
+        if p.lift < 0 {
+            // Squashed: wider, lower, legs out of sight, arms flat.
+            px(1, 4, 10, 6, color)
+            px(-1, 6, 2, 2, color)
+            px(11, 6, 2, 2, color)
+            eye(px, eyes, row: 5, left: 3, right: 8)
+            return
+        }
+        // Standing body on rows 2–7, legs on 8–9; a hop lifts it all a row.
+        let top = CGFloat(2 - p.lift)
+        px(2, top, 8, 6, color)
+        let raiseL = p.arms == .up || p.arms == .left, raiseR = p.arms == .up || p.arms == .right
+        // A raised arm reaches up: the shoulder stays, the hand climbs.
+        func arm(_ c: CGFloat, _ hand: CGFloat, _ up: Bool) {
+            if up {
+                px(c, top + 1, 2, 2, color)
+                px(hand, top, 1, 1, color)
+            } else {
+                px(c, top + 2, 2, 2, color)
+            }
+        }
+        arm(0, 0, raiseL)
+        arm(10, 11, raiseR)
+        let legTop = top + 6
+        let cols: [(CGFloat, Bool)]
+        switch legs {
+        case .stand: cols = [(2, false), (4, false), (7, false), (9, false)]
+        case .a: cols = [(2, true), (4, false), (7, false), (9, true)]
+        case .b: cols = [(2, false), (4, true), (7, true), (9, false)]
+        case .curl: cols = [(3, false), (4, false), (7, false), (8, false)]
+        case .tuck: cols = []
+        }
+        for (c, lifted) in cols { px(c, legTop, 1, lifted ? 1 : 2, color) }
+        // Turned a little: the far edge falls into shadow.
+        switch shade {
+        case .left:
+            px(2, top, 1, 6, shadow)
+            px(0, top + (raiseL ? 1 : 2), 2, 2, shadow)
+            if raiseL { px(0, top, 1, 1, shadow) }
+        case .right:
+            px(9, top, 1, 6, shadow)
+            px(10, top + (raiseR ? 1 : 2), 2, 2, shadow)
+            if raiseR { px(11, top, 1, 1, shadow) }
+        case .front: break
+        }
+        eye(px, eyes, row: top + 1, left: 3, right: 8)
+    }
+
+    /// One pixel each. A blink is a thin line at the bottom; happy eyes
+    /// are an arch, a thin line with the corners dropped.
+    private static func eye(_ px: (CGFloat, CGFloat, CGFloat, CGFloat, Color) -> Void, _ e: Eyes,
+                            row: CGFloat, left: CGFloat, right: CGFloat) {
+        let ink = Color(red: 0.12, green: 0.12, blue: 0.12)
+        for base in [left, right] {
+            switch e {
+            case .open: px(base, row, 1, 1, ink)
+            case .left: px(base - 1, row, 1, 1, ink)
+            case .right: px(base + 1, row, 1, 1, ink)
+            case .blink: px(base - 0.25, row + 0.66, 1.5, 0.34, ink)
+            case .smile:
+                px(base - 0.25, row + 0.25, 1.5, 0.34, ink)
+                px(base - 0.5, row + 0.5, 0.34, 0.4, ink)
+                px(base + 1.16, row + 0.5, 0.34, 0.4, ink)
+            }
+        }
+    }
+
+    /// The idle face and sway run on the same clock as the scenes.
+    private static var frameClock: Int { Int(Date().timeIntervalSinceReferenceDate * AgentMark.fps) }
 }
 
 /// An image on its own layer, turned (and optionally pulsed) by layer
@@ -155,7 +406,7 @@ struct AgentCompactView: View {
     var body: some View {
         let s = service.focus
         WingsView(layout: layout) {
-            AgentMark(working: s?.phase == .working, size: 13,
+            AgentMark(working: s?.phase == .working, size: 13.5,
                       color: s?.phase == .done ? .green : agentOrange)
         } trailing: {
             trailing(s)
