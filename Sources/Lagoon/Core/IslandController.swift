@@ -214,7 +214,7 @@ struct IslandLayout: Equatable {
             return m
         }
         let steps = CGFloat(agentRows)
-        let detail = 32 + (steps > 0 ? 8 + steps * 20 - 5 : 0)
+        let detail = 38 + (steps > 0 ? 8 + steps * 20 - 5 : 0)
         let others = CGFloat(agentOthers)
         let list = others > 0 ? others * 33 + (others - 1) * 6 : 0
         // No focus session means the empty message, even when idle sessions
@@ -815,7 +815,7 @@ final class IslandController: ObservableObject {
         let base: IslandMetrics
         if state == .compact, primary?.id == .hud { base = layout.compactHUD }
         else if state == .compact, primary?.wideWings == true { base = layout.compactWide }
-        else if state == .peek, peekActivity == .device || peekActivity == .drive { base = layout.peekDevice }
+        else if state == .peek, peekActivity == .device || peekActivity == .drive || peekActivity == .shelf { base = layout.peekDevice }
         else if state == .peek, peekActivity == .agent { base = layout.peekAgent }
         else if state == .expanded, showsLockPanel { base = layout.expandedLocked }
         else if state == .expanded, [.battery, .device, .download].contains(selectedTab) { base = layout.expandedActivity }

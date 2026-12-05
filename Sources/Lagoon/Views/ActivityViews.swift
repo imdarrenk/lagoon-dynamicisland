@@ -104,7 +104,9 @@ struct ActivityPeekView: View {
             AgentPeekView(service: modules.agents, layout: layout)
         case .hud:
             HUDPeekView(hud: modules.hud, bluetooth: modules.bluetooth, layout: layout)
-        case .demoAlert, .batteryWing, .shelf, .unlock, .privacy:
+        case .shelf:
+            ShelfPeekView(store: modules.shelf, layout: layout)
+        case .demoAlert, .batteryWing, .unlock, .privacy:
             Color.clear
         }
     }

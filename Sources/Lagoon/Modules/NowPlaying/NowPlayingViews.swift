@@ -309,6 +309,7 @@ struct NowPlayingExpandedView: View {
     @ObservedObject var service: NowPlayingService
     let layout: IslandLayout
     let namespace: Namespace.ID
+    private let titleHover = State(initialValue: false)
 
     var body: some View {
         let art = layout.expandedArtSize
@@ -327,6 +328,13 @@ struct NowPlayingExpandedView: View {
                     MarqueeText(text: subtitle, font: .system(size: 15), lineHeight: 19,
                                 color: .white.opacity(0.5))
                 }
+                // Like the artwork: click the title or artist to go to the
+                // app that's playing.
+                .contentShape(Rectangle())
+                .opacity(titleHover.wrappedValue ? 0.8 : 1)
+                .animation(Motion.small, value: titleHover.wrappedValue)
+                .onHover { titleHover.wrappedValue = $0 }
+                .onTapGesture { service.openSourceApp() }
                 Color.clear.frame(width: 26, height: 18)  // FlyingVisualiser
             }
             .frame(height: art)

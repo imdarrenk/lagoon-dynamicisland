@@ -32,6 +32,14 @@ struct AgentSession: Identifiable, Equatable {
     var transcript: String?
     /// Bundle ID of the app the session runs in (Terminal, the Claude app…).
     var host: String?
+    /// Claude's closing message for the turn: why it stopped.
+    var summary: String?
+
+    /// Waiting on you: a permission or a question.
+    var needsYou: Bool {
+        if case .waiting = phase { return true }
+        return false
+    }
 
     var isLive: Bool {
         switch phase {
@@ -276,6 +284,7 @@ final class AgentService: ObservableObject {
             s.turnStart = now
             s.turnEnd = nil
             s.prompt = (e["prompt"] as? String).map(Self.oneLine)
+            s.summary = nil
             doneTasks[id]?.cancel()
         case "PreToolUse":
             let tool = e["tool_name"] as? String ?? "Tool"
@@ -310,13 +319,19 @@ final class AgentService: ObservableObject {
             guard s.phase != .idle else { break }
             s.phase = .done
             s.turnEnd = now
+            // Newer Claude Code sends the closing message; otherwise read
+            // it from the end of the transcript.
+            let reply = (e["last_assistant_message"] as? String)
+                ?? s.transcript.flatMap(Self.lastReply)
+            s.summary = reply.map(Self.plain).flatMap { $0.isEmpty ? nil : $0 }
             for i in s.steps.indices { s.steps[i].done = true }
             store[id] = s
             record(s, interrupted: false)
             scheduleIdle(id)
             publish()
             controller.surface(.agent)
-            controller.peek(.agent, duration: 3.5)
+            // Long enough to read the closing message.
+            controller.peek(.agent, duration: s.summary == nil ? 3.5 : 5.5)
             return
         default:
             break
@@ -354,7 +369,9 @@ final class AgentService: ObservableObject {
     private func publish() {
         let list = store.values.sorted { $0.turnStart < $1.turnStart }
         if list != sessions { sessions = list }
-        controller.setAgentRows(focus?.steps.count ?? 0,
+        // A finished turn with a closing message shows three lines of it.
+        let rows = focus.map { $0.phase == .done && $0.summary != nil ? 3 : $0.steps.count } ?? 0
+        controller.setAgentRows(rows,
                                 others: sessions.filter { $0.id != focus?.id }.count,
                                 active: focus != nil, recent: min(recent.count, 3))
         if let f = focus {
@@ -473,6 +490,44 @@ final class AgentService: ObservableObject {
     }
 
     // MARK: Formatting
+
+    /// A reply as one plain line for the island: no Markdown marks, no
+    /// code fences, no line breaks.
+    static func plain(_ s: String) -> String {
+        var lines: [String] = []
+        var fenced = false
+        for raw in s.split(whereSeparator: \.isNewline) {
+            var l = raw.trimmingCharacters(in: .whitespaces)
+            if l.hasPrefix("```") { fenced.toggle(); continue }
+            if fenced || l.isEmpty || l.hasPrefix("|") { continue }
+            while l.hasPrefix("#") || l.hasPrefix(">") { l = String(l.dropFirst()).trimmingCharacters(in: .whitespaces) }
+            if l.hasPrefix("- ") || l.hasPrefix("* ") { l = String(l.dropFirst(2)) }
+            lines.append(l)
+        }
+        var flat = lines.joined(separator: " ")
+        for mark in ["**", "__", "`"] { flat = flat.replacingOccurrences(of: mark, with: "") }
+        // [text](link) → text
+        flat = flat.replacingOccurrences(of: #"\[([^\]]+)\]\([^)]*\)"#, with: "$1", options: .regularExpression)
+        return flat.count > 400 ? String(flat.prefix(400)) + "…" : flat
+    }
+
+    /// The text of Claude's last reply in a transcript. Reads the tail only.
+    static func lastReply(_ path: String) -> String? {
+        guard let h = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? h.close() }
+        let end = (try? h.seekToEnd()) ?? 0
+        try? h.seek(toOffset: end > 1_000_000 ? end - 1_000_000 : 0)
+        guard let data = try? h.readToEnd(), let text = String(data: data, encoding: .utf8) else { return nil }
+        for line in text.split(separator: "\n").reversed() where line.contains("\"type\":\"assistant\"") {
+            guard let j = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  let msg = j["message"] as? [String: Any],
+                  let parts = msg["content"] as? [[String: Any]] else { continue }
+            let words = parts.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
+                .joined(separator: "\n")
+            if !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return words }
+        }
+        return nil
+    }
 
     private static func oneLine(_ s: String) -> String {
         let flat = s.split(whereSeparator: \.isNewline).joined(separator: " ")

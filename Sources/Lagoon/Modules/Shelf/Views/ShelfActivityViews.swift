@@ -47,6 +47,64 @@ struct ShelfBubbleView: View {
     }
 }
 
+/// The Shelf's peek (hovering it while tucked, or swiping to it): what's
+/// held, with icons of the first few files.
+struct ShelfPeekView: View {
+    @ObservedObject var store: ShelfStore
+    let layout: IslandLayout
+
+    var body: some View {
+        let size = layout.peekDevice
+        let count = store.heldCount
+        let files = store.held.flatMap { item -> [FileRef] in
+            if case .files(let refs) = item.content { return refs }
+            return []
+        }
+        VStack(spacing: 0) {
+            Color.clear.frame(height: layout.notch.height)
+            HStack(spacing: 12) {
+                ShelfFolderIcon(count: count, size: 14)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(.white.opacity(0.08)))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Shelf")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text(subtitle(count))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.white.opacity(0.55))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 8)
+                // The first few files, fanned slightly like a stack.
+                HStack(spacing: -10) {
+                    ForEach(Array(files.prefix(3).enumerated()), id: \.offset) { i, ref in
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: ref.path))
+                            .resizable()
+                            .interpolation(.high)
+                            .frame(width: 28, height: 28)
+                            .rotationEffect(.degrees(Double(i - 1) * 6))
+                            .zIndex(Double(3 - i))
+                    }
+                }
+                .fixedSize()
+            }
+            .padding(.horizontal, size.bottomRadius * 0.8)
+            .frame(height: layout.peekRow - 14)
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
+    private func subtitle(_ count: Int) -> String {
+        let items = count == 1 ? "1 item" : "\(count) items"
+        guard let first = store.held.first?.title, !first.isEmpty else { return items }
+        return count == 1 ? first : "\(first) and \(count - 1) more"
+    }
+}
+
 /// Folder glyph that fills as items arrive and bounces on each change.
 private struct ShelfFolderIcon: View {
     let count: Int

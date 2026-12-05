@@ -15,15 +15,21 @@ private let waitAmber = Color(red: 1, green: 0.72, blue: 0.25)
 /// be too small to read beside the notch.
 struct AgentMark: View {
     var working: Bool
+    /// Just finished: a victory dance instead of standing still.
+    var done = false
+    /// Needs you: it hops and waves to get your attention.
+    var waiting = false
     var size: CGFloat = 16
     var color: Color = agentOrange
 
     /// New each time work starts, so each run picks a different routine.
     private let seed = State(initialValue: Int.random(in: 0..<1_000_000))
+    /// When it finished or started waiting, so the dance starts from the top.
+    private let doneAt = State(initialValue: Date.now)
 
     static let fps = 6.0
-    /// Frames per scene: 8 seconds.
-    static let sceneLength = 48
+    /// Frames per scene: 3 seconds.
+    static let sceneLength = 18
 
     /// Screen points per critter pixel, kept to half points so edges stay
     /// sharp on Retina.
@@ -31,11 +37,17 @@ struct AgentMark: View {
 
     var body: some View {
         Group {
-            if working && !Motion.reduceMotion {
+            if (working || done || waiting) && !Motion.reduceMotion {
                 TimelineView(.periodic(from: .now, by: 1 / Self.fps)) { ctx in
                     let f = Int(ctx.date.timeIntervalSinceReferenceDate * Self.fps)
-                    let k = f / Self.sceneLength
-                    critter(Critter.pose(Self.scene(seed.wrappedValue, k), f))
+                    if waiting {
+                        critter(Critter.pose(.nudge, max(0, Int(ctx.date.timeIntervalSince(doneAt.wrappedValue) * Self.fps))))
+                    } else if done {
+                        // Counted from when it finished, so it opens on the jump.
+                        critter(Critter.pose(.victory, max(0, Int(ctx.date.timeIntervalSince(doneAt.wrappedValue) * Self.fps))))
+                    } else {
+                        critter(Critter.pose(Self.scene(seed.wrappedValue, f / Self.sceneLength), f))
+                    }
                 }
             } else {
                 critter(Critter.Pose(eyes: .open, legs: .stand, shade: .front))
@@ -45,20 +57,29 @@ struct AgentMark: View {
         .onChange(of: working) { _, now in
             if now { seed.wrappedValue = Int.random(in: 0..<1_000_000) }
         }
+        .onChange(of: done) { _, now in
+            if now { doneAt.wrappedValue = .now }
+        }
+        .onChange(of: waiting) { _, now in
+            if now { doneAt.wrappedValue = .now }
+        }
         .accessibilityHidden(true)
     }
 
+    /// Props spill past the frame: the canvas is four pixels wider and
+    /// two taller, centred on it, without changing the layout.
     private func critter(_ p: Critter.Pose) -> some View {
         let unit = unit
         return Canvas { ctx, sz in
             Critter.draw(p, in: &ctx, size: sz, unit: unit, color: color)
         }
+        .frame(width: unit * CGFloat(Critter.cols + 8), height: unit * CGFloat(Critter.rows + 2))
     }
 
     /// The scene for slot k: a hash of the run's seed, never the same
     /// scene twice in a row.
     static func scene(_ seed: Int, _ k: Int) -> Critter.Scene {
-        let all = Critter.Scene.allCases
+        let all = Critter.Scene.routine
         func pick(_ k: Int) -> Int {
             var h = UInt64(truncatingIfNeeded: seed) &+ UInt64(truncatingIfNeeded: k) &* 0x9E37_79B9_7F4A_7C15
             h ^= h >> 31; h &*= 0xBF58_476D_1CE4_E5B9; h ^= h >> 29
@@ -91,16 +112,24 @@ enum Critter {
         var arms: Arms = .down
         var legs: Legs? = nil
         var shade: Shade? = nil
+        /// What it's doing, for its props, and the frame it's on.
+        var scene: Scene? = nil
+        var t = 0
     }
 
     enum Scene: CaseIterable {
         case idle, think, walk, run, moonwalk, spin, magic, levitate, dance, type, wave, say
+        /// Played when a turn finishes, never picked at random.
+        case victory
+        /// Played while it needs you, never picked at random.
+        case nudge
+        static let routine = allCases.filter { $0 != .victory && $0 != .nudge }
     }
 
     // MARK: Scenes
 
     static func pose(_ scene: Scene, _ t: Int) -> Pose {
-        var p = Pose()
+        var p = Pose(scene: scene, t: t)
         switch scene {
         case .idle:
             // A little hop, a squashed landing, a happy face.
@@ -161,6 +190,23 @@ enum Critter {
             p.arms = [.down, .right, .down, .left][(t / 3) % 4]
             p.eyes = t % 18 == 0 ? .blink : .open
             p.shade = .front
+        case .nudge:
+            // "Hey, hey!": two quick hops waving an arm at you, then a
+            // pause with the arm up, waiting.
+            let q = t % 12
+            p.lift = q == 0 || q == 2 ? 1 : 0
+            p.arms = q < 5 ? (q % 2 == 0 ? .right : .down) : .right
+            p.legs = p.lift > 0 ? .curl : .stand
+            p.eyes = q == 9 ? .blink : .open
+            p.shade = .front
+        case .victory:
+            // Jump for joy, arms thrown up, land with a squash; again.
+            let q = t % 6
+            p.lift = [0, 1, 1, 0, -1, 0][q]
+            p.arms = q >= 1 && q <= 3 ? .up : .down
+            p.legs = p.lift > 0 ? .curl : .stand
+            p.eyes = .smile
+            p.shade = .front
         }
         return p
     }
@@ -211,6 +257,7 @@ enum Critter {
             px(-1, 6, 2, 2, color)
             px(11, 6, 2, 2, color)
             eye(px, eyes, row: 5, left: 3, right: 8)
+            props(p, top: 4, px)
             return
         }
         // Standing body on rows 2–7, legs on 8–9; a hop lifts it all a row.
@@ -251,6 +298,117 @@ enum Critter {
         case .front: break
         }
         eye(px, eyes, row: top + 1, left: 3, right: 8)
+        props(p, top: top, px)
+    }
+
+    // MARK: Props
+
+    private static let mist = Color.white.opacity(0.45)
+    private static let cyan = Color(red: 0.45, green: 0.85, blue: 1)
+    private static let gold = Color(red: 1, green: 0.84, blue: 0.35)
+    private static let pink = Color(red: 1, green: 0.5, blue: 0.85)
+    private static let amber = Color(red: 1, green: 0.72, blue: 0.25)
+
+    /// The bits around Clawd that say what it's up to, after clawd-actor:
+    /// a thought bubble, sparkles, music, a keyboard, speech, speed lines.
+    /// Columns are the body's own (0–11), so props travel with it.
+    private static func props(_ p: Pose, top: CGFloat, _ px: (CGFloat, CGFloat, CGFloat, CGFloat, Color) -> Void) {
+        guard let scene = p.scene else { return }
+        let t = p.t
+        func note(_ c: CGFloat, _ r: CGFloat, _ ink: Color) {
+            px(c + 1, r, 1, 3, ink)       // stem
+            px(c, r + 2, 2, 1, ink)       // head
+            px(c + 2, r, 1, 1, ink)       // flag
+        }
+        func sparkle(_ c: CGFloat, _ r: CGFloat, _ ink: Color, big: Bool) {
+            px(c, r, 1, 1, ink)
+            if big {
+                px(c - 1, r, 1, 1, ink.opacity(0.5)); px(c + 1, r, 1, 1, ink.opacity(0.5))
+                px(c, r - 1, 1, 1, ink.opacity(0.5)); px(c, r + 1, 1, 1, ink.opacity(0.5))
+            }
+        }
+        switch scene {
+        case .idle:
+            // Dust puffs out on the squashed landing.
+            if p.lift < 0 { px(-2, 9, 1, 1, mist); px(13, 9, 1, 1, mist) }
+        case .think:
+            // A thought bubble growing up and away: · ∘ ○
+            let n = (t / 3) % 5
+            if n >= 1 { px(12, top, 1, 1, mist) }
+            if n >= 2 { px(13, top - 2, 2, 1, mist); px(13, top - 1, 2, 1, mist.opacity(0.6)) }
+            if n >= 3 { px(15, top - 3, 3, 1, mist); px(15, top - 2, 3, 1, mist.opacity(0.6)) }
+        case .walk:
+            // A puff of dust behind the lifted foot.
+            if t % 4 == 0 {
+                let right = p.shade == .left
+                px(right ? -1 : 12, 9, 1, 1, mist)
+            }
+        case .run:
+            // Speed lines behind.
+            let right = p.shade == .left
+            let c: CGFloat = right ? -4 : 12
+            px(c + (t % 2 == 0 ? 0 : 1), top + 2, 3, 1, mist)
+            px(c + (t % 2 == 0 ? 1 : 0), top + 4, 3, 1, mist)
+        case .moonwalk:
+            note(13, CGFloat(-1 + t % 2), cyan)
+        case .spin:
+            // Swoosh marks either side, swapping each beat.
+            let hi = t % 2 == 0
+            px(-3, top + (hi ? 1 : 4), 1, 2, mist)
+            px(14, top + (hi ? 4 : 1), 1, 2, mist)
+        case .magic:
+            // Sparkles winking on and off around it.
+            let spots: [(CGFloat, CGFloat)] = [(-3, 1), (13, 0), (15, 4), (-2, 5), (14, 7), (-4, 3), (12, -1)]
+            let inks = [pink, cyan, gold]
+            for i in 0..<3 {
+                let s = spots[(i * 3 + t / 2) % spots.count]
+                sparkle(s.0, s.1, inks[(i + t / 2) % 3], big: (t + i) % 4 < 2)
+            }
+        case .levitate:
+            // Glints under it where its feet would be.
+            let k = CGFloat(t % 3)
+            sparkle(2 + k * 2, top + 7, cyan, big: false)
+            sparkle(7 - k * 2 + 2, top + 8, cyan.opacity(0.7), big: false)
+        case .dance:
+            let left = (t / 6) % 2 == 0
+            note(left ? -4 : 13, CGFloat(-1 + t % 2), cyan)
+        case .type:
+            // A keyboard in front, one key lit as it types.
+            px(1, top + 5, 10, 2, Color(white: 0.55))
+            px(1 + CGFloat((t * 3) % 10), top + 5, 1, 1, .white)
+        case .wave:
+            // Motion marks by the raised hands.
+            if p.arms == .up {
+                px(-2, top - 1, 1, 2, mist)
+                px(13, top - 1, 1, 2, mist)
+            }
+        case .nudge:
+            // A blinking ! by its head, and marks by the waving hand.
+            if t % 12 < 9 {
+                px(-3, top - 1, 1, 3, amber)
+                px(-3, top + 3, 1, 1, amber)
+            }
+            if p.arms == .right {
+                px(13, top - 1, 1, 2, mist)
+                if t % 12 < 5 { px(14, top + 1, 1, 1, mist) }
+            }
+        case .victory:
+            // Confetti falling all around, and a burst at the top of the jump.
+            let spots: [CGFloat] = [-4, 13, -2, 15, -1, -3, 14, 12]
+            let inks = [pink, cyan, gold, Color(red: 0.5, green: 0.9, blue: 0.5)]
+            for (i, c) in spots.enumerated() {
+                let r = CGFloat((t + i * 5) % 12 - 1)
+                px(c + CGFloat((t / 2 + i) % 2), r, 1, 1, inks[i % inks.count])
+            }
+            if t % 6 == 1 || t % 6 == 2 {
+                sparkle(-1, top - 1, gold, big: true)
+                sparkle(12, top - 1, gold, big: true)
+            }
+        case .say:
+            // Speech dots: .  ..  ...
+            let n = (t / 2) % 4
+            for i in 0..<n { px(12 + CGFloat(i) * 2, top - 2, 1, 1, .white) }
+        }
     }
 
     /// One pixel each. A blink is a thin line at the bottom; happy eyes
@@ -406,7 +564,7 @@ struct AgentCompactView: View {
     var body: some View {
         let s = service.focus
         WingsView(layout: layout) {
-            AgentMark(working: s?.phase == .working, size: 13.5,
+            AgentMark(working: s?.phase == .working, done: s?.phase == .done, waiting: s?.needsYou == true, size: 13.5,
                       color: s?.phase == .done ? .green : agentOrange)
         } trailing: {
             trailing(s)
@@ -647,7 +805,7 @@ struct ClaudeUsageStrip: View {
                     Image(systemName: "gauge.with.dots.needle.33percent")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.45))
-                    Text("Usage appears the next time Claude Code replies.")
+                    Text("Reading Claude Code’s activity…")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.white.opacity(0.5))
                         .lineLimit(1)
@@ -674,6 +832,15 @@ struct ClaudeUsageStrip: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
+            if pct == nil, let tokens = window?.tokens {
+                // No reading yet to turn tokens into a share of the limit.
+                Text("\(Self.tokenText(tokens)) tokens")
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.85))
+                    .contentTransition(.numericText(value: Double(tokens)))
+                    .frame(height: 13)
+                    .animation(Motion.small, value: tokens)
+            } else {
             HStack(spacing: 8) {
                 Capsule().fill(.white.opacity(0.12))
                     .overlay(alignment: .leading) {
@@ -683,18 +850,25 @@ struct ClaudeUsageStrip: View {
                         }
                     }
                     .frame(height: 5)
-                Text(pct.map { "\(Int($0.rounded()))%" } ?? "–")
+                Text(pct.map { (window?.estimated == true ? "≈" : "") + "\(Int($0.rounded()))%" } ?? "–")
                     .font(.system(size: 11, weight: .semibold).monospacedDigit())
                     .foregroundStyle(.white.opacity(0.85))
                     .contentTransition(.numericText(value: pct ?? 0))
                     .frame(minWidth: 30, alignment: .trailing)
             }
             .animation(Motion.small, value: pct)
+            }
         }
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(0.06)))
         .accessibilityElement(children: .combine)
+    }
+
+    static func tokenText(_ n: Int) -> String {
+        if n >= 1_000_000 { return String(format: "%.1fM", Double(n) / 1_000_000) }
+        if n >= 1_000 { return "\(n / 1_000)K" }
+        return "\(n)"
     }
 
     /// Calm until it's nearly gone: orange, then amber, then red.
@@ -725,15 +899,28 @@ private struct AgentSessionDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             header(session)
-            if !session.steps.isEmpty { steps(session) }
+            if session.phase == .done, let summary = session.summary {
+                // Why it stopped, in Claude's words.
+                Text(summary)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.75))
+                    .lineLimit(3)
+                    .lineSpacing(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 7)
+                    .transition(.opacity)
+            } else if !session.steps.isEmpty {
+                steps(session)
+            }
         }
     }
 
     private func header(_ s: AgentSession) -> some View {
         HStack(spacing: 10) {
-            AgentMark(working: s.phase == .working, size: 15,
+            // As tall as the title and status together: 2 pt pixels.
+            AgentMark(working: s.phase == .working, done: s.phase == .done, waiting: s.needsYou, size: 17,
                       color: s.phase == .done ? .green : agentOrange)
-                .frame(width: 28, height: 28)
+                .frame(width: 38, height: 38)
                 .background(Circle().fill(.white.opacity(0.08)))
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -820,7 +1007,8 @@ struct AgentBubbleView: View {
     let size: CGFloat
 
     var body: some View {
-        AgentMark(working: service.focus?.phase == .working, size: size * 0.36,
+        AgentMark(working: service.focus?.phase == .working, done: service.focus?.phase == .done,
+                  waiting: service.focus?.needsYou == true, size: size * 0.36,
                   color: service.focus?.phase == .done ? .green : agentOrange)
     }
 }

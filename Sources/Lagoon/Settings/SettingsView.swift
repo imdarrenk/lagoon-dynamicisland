@@ -641,7 +641,7 @@ private struct PlanUsageSection: View {
                 Text(error).font(.callout).foregroundStyle(.red)
             }
         } footer: {
-            Text("Shows how much of your 5-hour session and weekly Claude limits you've used, at the bottom of the Claude tab. It updates whenever Claude Code's status line does, while you use Claude Code in Terminal. Turning it on sets a status line in ~/.claude/settings.json that saves the usage for Lagoon and then runs any status line you already had, so Terminal looks the same. Turning it off puts yours back.")
+            Text("Shows how much of your 5-hour session and weekly Claude limits you've used, at the bottom of the Claude tab. Lagoon estimates it from the sessions Claude Code saves on your Mac, including those in the Claude app, and marks estimates with ≈. Exact figures come from Claude Code in Terminal, and each one makes later estimates more accurate. Until Lagoon has one, it shows tokens instead of a percentage. Turning it on sets a status line in ~/.claude/settings.json that saves the usage for Lagoon and then runs any status line you already had, so Terminal looks the same. Turning it off puts yours back.")
         }
     }
 }
