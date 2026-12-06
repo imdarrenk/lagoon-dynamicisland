@@ -8,6 +8,8 @@
 	<string>Lagoon</string>
 	<key>CFBundleExecutable</key>
 	<string>Lagoon</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>app.lagoon.Lagoon</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -17,27 +19,25 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.0</string>
+	<string>0.2.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
-	<key>CFBundleIconFile</key>
-	<string>AppIcon</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Lagoon reads the current track from Music or Spotify and sends play, pause and skip commands when the system Now Playing source is unavailable.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Lagoon shows when AirPods and other Bluetooth devices connect, with their battery level.</string>
-	<key>NSCameraUsageDescription</key>
-	<string>Lagoon shows your camera in the Mirror tab so you can check how you look. Video stays on your Mac and is never recorded.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Lagoon shows today's events in the island and a heads-up before meetings start.</string>
 	<key>NSCalendarsUsageDescription</key>
 	<string>Lagoon shows today's events in the island and a heads-up before meetings start.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Lagoon shows your camera in the Mirror tab so you can check how you look. Video stays on your Mac and is never recorded.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
 	<string>Lagoon shows the progress of downloads saved to your Downloads folder.</string>
 	<key>NSHighResolutionCapable</key>
