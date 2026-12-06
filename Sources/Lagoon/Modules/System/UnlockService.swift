@@ -54,7 +54,7 @@ final class UnlockService: ObservableObject {
         locked = on
         controller.setScreenLocked(on)
         if on {
-            playSound(UISound.lock)
+            playSound(locking: true)
             onLockChange?(true)
             // Stays until unlock (no lifetime).
             if prefs.unlockAnimation {
@@ -66,7 +66,7 @@ final class UnlockService: ObservableObject {
             // (The sound plays as the padlock opens; without it, right away.)
             if !show() {
                 controller.remove(.unlock)
-                playSound(UISound.unlock)
+                playSound(locking: false)
             }
             // Back to the normal Spaces once the flourish has played, so
             // the hand-off can't flicker over it.
@@ -80,12 +80,14 @@ final class UnlockService: ObservableObject {
 
     private var soundsOn: Bool { prefs.lockSound && UISound.effectsEnabled }
 
-    private func playSound(_ sound: UISound?) {
-        if soundsOn { sound?.play(volume: 0.8) }
+    private func playSound(locking: Bool) {
+        guard soundsOn else { return }
+        let style = LockSound(rawValue: locking ? prefs.lockSoundStyle : prefs.unlockSoundStyle) ?? .padlock
+        style.play(locking: locking)
     }
 
     /// Played by the padlock view on the frame it springs open.
-    func playUnlockSound() { playSound(UISound.unlock) }
+    func playUnlockSound() { playSound(locking: false) }
 
     @discardableResult
     func show() -> Bool {

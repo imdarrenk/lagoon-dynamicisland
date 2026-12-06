@@ -219,6 +219,17 @@ private struct GeneralPane: View {
                 }
                 .onDisappear { prefs.tuningMirrorSize = false }
                 Toggle("Lock & Unlock Sounds", isOn: $prefs.lockSound)
+                Picker("Lock Sound", selection: $prefs.lockSoundStyle) {
+                    ForEach(LockSound.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+                .disabled(!prefs.lockSound)
+                // Hear each one as it is picked.
+                .onChange(of: prefs.lockSoundStyle) { _, new in LockSound(rawValue: new)?.play(locking: true) }
+                Picker("Unlock Sound", selection: $prefs.unlockSoundStyle) {
+                    ForEach(LockSound.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+                .disabled(!prefs.lockSound)
+                .onChange(of: prefs.unlockSoundStyle) { _, new in LockSound(rawValue: new)?.play(locking: false) }
             }
 
             Section {

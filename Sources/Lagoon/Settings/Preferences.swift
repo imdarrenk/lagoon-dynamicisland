@@ -70,6 +70,9 @@ final class Preferences: ObservableObject {
     @Published var unlockAnimation: Bool { didSet { defaults.set(unlockAnimation, forKey: Keys.unlockAnimation) } }
     /// A short latch click when the Mac locks.
     @Published var lockSound: Bool { didSet { defaults.set(lockSound, forKey: Keys.lockSound) } }
+    /// `LockSound` played as the Mac locks, and as it unlocks.
+    @Published var lockSoundStyle: String { didSet { defaults.set(lockSoundStyle, forKey: Keys.lockSoundStyle) } }
+    @Published var unlockSoundStyle: String { didSet { defaults.set(unlockSoundStyle, forKey: Keys.unlockSoundStyle) } }
     /// Low-battery warnings for AirPods and other Bluetooth devices.
     @Published var deviceLowBattery: Bool { didSet { defaults.set(deviceLowBattery, forKey: Keys.deviceLowBattery) } }
     /// First warning level (%); a second comes at half of it.
@@ -124,6 +127,8 @@ final class Preferences: ObservableObject {
         static let animationSpeed = "animationSpeed"
         static let unlockAnimation = "unlockAnimation"
         static let lockSound = "lockSound"
+        static let lockSoundStyle = "lockSoundStyle"
+        static let unlockSoundStyle = "unlockSoundStyle"
         static let deviceLowBattery = "deviceLowBattery"
         static let deviceLowBatteryLevel = "deviceLowBatteryLevel"
         static let openDelay = "openDelay"
@@ -158,6 +163,8 @@ final class Preferences: ObservableObject {
             Keys.animationSpeed: 1.0,
             Keys.unlockAnimation: true,
             Keys.lockSound: true,
+            Keys.lockSoundStyle: LockSound.padlock.rawValue,
+            Keys.unlockSoundStyle: LockSound.padlock.rawValue,
             Keys.deviceLowBattery: true,
             Keys.deviceLowBatteryLevel: 20,
             Keys.openDelay: 1.0,
@@ -205,6 +212,8 @@ final class Preferences: ObservableObject {
         shelfRetentionDays = defaults.integer(forKey: Keys.shelfRetentionDays)
         unlockAnimation = defaults.bool(forKey: Keys.unlockAnimation)
         lockSound = defaults.bool(forKey: Keys.lockSound)
+        lockSoundStyle = defaults.string(forKey: Keys.lockSoundStyle).flatMap(LockSound.init(rawValue:))?.rawValue ?? LockSound.padlock.rawValue
+        unlockSoundStyle = defaults.string(forKey: Keys.unlockSoundStyle).flatMap(LockSound.init(rawValue:))?.rawValue ?? LockSound.padlock.rawValue
         deviceLowBattery = defaults.bool(forKey: Keys.deviceLowBattery)
         deviceLowBatteryLevel = min(50, max(5, defaults.integer(forKey: Keys.deviceLowBatteryLevel)))
         openDelay = min(3, max(0.2, defaults.double(forKey: Keys.openDelay)))

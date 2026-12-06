@@ -136,4 +136,3 @@ scripts/       build-app.sh, setup-signing.sh
 - [x] **Phase 4:** volume / brightness / keyboard-backlight HUD in the wings (CGEventTap, Accessibility onboarding, ⌥ passes through to the system HUD), battery alerts (plugged in, unplugged, 20 % / 10 %, charged) and optional battery wing, AirPods / Bluetooth connect with battery ring
 - [x] **Phase 5:** Calendar tab (day column with tinted event pills, month grid, tap a day, access asked on first open) and a meeting heads-up 10 min before start; download progress from ~/Downloads (browser progress or growing `.download` / `.crdownload` / `.part` files) with a Done peek and Show in Finder
 - [x] **Phase 6:** Settings window (menu bar › Settings… ⌘, or reopen the app: General, Now Playing, Shelf & Clipboard, Volume & Battery, Calendar & Downloads, About), first-launch tour with in-context Accessibility and Calendar requests, Open at Login via `SMAppService`
-- [ ] Phase 7: Lock screen (experimental), polish
