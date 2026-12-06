@@ -198,9 +198,7 @@ func island(_ ctx: CGContext, _ colors: [CGColor]) {
 }
 
 let layerArt: [(String, (CGContext) -> Void)] = [
-    ("Background-Light", { ctx in background(ctx, light: true) }),
     ("Background-Dark", { ctx in background(ctx, light: false) }),
-    ("Island-Light", { ctx in island(ctx, [hex(0x1c2040, 0.8), hex(0x0b0c18, 0.9)]) }),
     ("Island-Dark", { ctx in island(ctx, [hex(0x2a2f55, 0.55), hex(0x0b0c18, 0.72)]) }),
     ("Artwork", { ctx in
         ctx.saveGState(); ctx.addPath(rounded(coverRect, 44)); ctx.clip()
@@ -239,19 +237,13 @@ func writeIconComposerIcon(to dir: URL) {
     func img(_ name: String, glass: Bool) -> [String: Any] {
         ["name": name, "image-name": "\(name).png", "glass": glass]
     }
-    /// A layer whose artwork differs between light and dark (tinted and clear follow light).
+    /// The midnight artwork, used in every appearance so the icon is dark
+    /// even when the system is light.
     func themed(_ name: String, glass: Bool) -> [String: Any] {
-        ["name": name, "glass": glass,
-         "image-name-specializations": [
-            ["value": "\(name)-Light.png"],
-            ["appearance": "dark", "value": "\(name)-Dark.png"],
-         ]]
+        ["name": name, "image-name": "\(name)-Dark.png", "glass": glass]
     }
     let json: [String: Any] = [
-        "fill-specializations": [
-            ["value": ["solid": "display-p3:0.86275,0.88235,1.00000,1.00000"]],
-            ["appearance": "dark", "value": ["solid": "display-p3:0.04314,0.05098,0.10196,1.00000"]],
-        ],
+        "fill": ["solid": "display-p3:0.04314,0.05098,0.10196,1.00000"],
         "groups": [
             ["name": "Play", "layers": [img("Play", glass: true)],
              "shadow": ["kind": "neutral", "opacity": 0.5],

@@ -1,17 +1,7 @@
 {
-  "fill-specializations" : [
-    {
-      "value" : {
-        "solid" : "display-p3:0.86275,0.88235,1.00000,1.00000"
-      }
-    },
-    {
-      "appearance" : "dark",
-      "value" : {
-        "solid" : "display-p3:0.04314,0.05098,0.10196,1.00000"
-      }
-    }
-  ],
+  "fill" : {
+    "solid" : "display-p3:0.04314,0.05098,0.10196,1.00000"
+  },
   "groups" : [
     {
       "layers" : [
@@ -58,15 +48,7 @@
       "layers" : [
         {
           "glass" : true,
-          "image-name-specializations" : [
-            {
-              "value" : "Island-Light.png"
-            },
-            {
-              "appearance" : "dark",
-              "value" : "Island-Dark.png"
-            }
-          ],
+          "image-name" : "Island-Dark.png",
           "name" : "Island"
         }
       ],
@@ -93,15 +75,7 @@
       "layers" : [
         {
           "glass" : false,
-          "image-name-specializations" : [
-            {
-              "value" : "Background-Light.png"
-            },
-            {
-              "appearance" : "dark",
-              "value" : "Background-Dark.png"
-            }
-          ],
+          "image-name" : "Background-Dark.png",
           "name" : "Background"
         }
       ],
