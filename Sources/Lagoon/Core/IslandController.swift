@@ -204,6 +204,13 @@ struct IslandLayout: Equatable {
 
     private var expandedAgentSessions: IslandMetrics {
         var m = expanded
+        // Measured by the tab itself: fit it exactly, whatever the text
+        // (a long status, monospaced commands) makes of the rows.
+        if agentContent > 0 {
+            m.height = min((expandedContentTop + agentContent + expandedBottomInset + 6).rounded(),
+                           expanded.height + 90)
+            return m
+        }
         // Nothing running: the latest finished runs under a "Recent"
         // heading, or just the empty message at Calendar's size.
         guard agentActive else {
@@ -226,6 +233,9 @@ struct IslandLayout: Equatable {
         return m
     }
     var agentOthers = 0
+    /// The sessions' measured height on the Claude Code tab (0: not yet
+    /// measured, or the empty message).
+    var agentContent: CGFloat = 0
     /// Rows in the "Recent" list shown while nothing runs (0–3).
     var agentRecent = 0
 
@@ -765,6 +775,17 @@ final class IslandController: ObservableObject {
         objectWillChange.send()
         layout.drivesContent = h
         guard state == .expanded, selectedTab == .drives else { return }
+        cancelMorph()
+        withAnimation(Motion.wings) { shape = targetMetrics }
+    }
+
+    /// The Claude Code tab measured its sessions: fit the island to them.
+    func setAgentContent(_ h: CGFloat) {
+        let h = h.rounded()
+        guard abs(h - layout.agentContent) >= 1 else { return }
+        objectWillChange.send()
+        layout.agentContent = h
+        guard state == .expanded, selectedTab == .agents else { return }
         cancelMorph()
         withAnimation(Motion.wings) { shape = targetMetrics }
     }

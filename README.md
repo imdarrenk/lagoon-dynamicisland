@@ -49,7 +49,7 @@ Lagoon lives in the notch and in the menu bar.
 - **Right-click** an activity to hide it until it changes, hide it for an hour, or mute a music app.
 
 **Tabs**
-- **Now Playing:** artwork, playback controls, scrubbing and AirPlay for Music, Spotify and other players. Click the title to open the app that's playing.
+- **Now Playing:** artwork, playback controls, scrubbing and an AirPlay button for Music, Spotify and other players. With Music, a Save button takes AirPlay's place and adds the song to Favourites. With Spotify, connect your account in Settings → Now Playing to get a Save button that adds songs to Liked Songs and shows which are already there (you'll need a Client ID from your own app in the Spotify Dashboard, which needs Premium). Click the title to open the app that's playing.
 - **Shelf:** drag files onto the notch to hold them. Drop on **Share** to AirDrop or share them. Drag them back out whenever you need them.
 - **Calendar:** today's events and a month view. Lagoon gives you a heads-up 10 minutes before a meeting.
 - **Mirror:** a quick camera check before a call.
@@ -103,7 +103,7 @@ Sources/Lagoon/
   Views/       IslandRootView, ActivityViews (wings, peek, split bubble), ExpandedView
   Modules/NowPlaying/
                NowPlayingService (view model), MediaRemoteBackend, AppleScriptBackend,
-               ArtworkPalette, Visualiser (Core Animation), NowPlayingViews, AirPlayPicker
+               ArtworkPalette, Visualiser (Core Animation), NowPlayingViews, LibrarySave
   Modules/Shelf/
                ShelfModels, ShelfStore (persistence), ClipboardMonitor, ThumbnailCache,
                DropCoordinator (drag → drop → absorb), Views/ (DropTargetView, ShelfView,

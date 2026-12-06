@@ -56,9 +56,11 @@ struct ExpandedView: View {
             DrivesTabView(service: modules.drives, controller: controller)
                 .padding(.top, layout.expandedContentTop)
         case .agents:
-            AgentTabView(service: modules.agents) { host in
-                if modules.agents.reveal(host: host) { controller.collapse() }
-            }
+            AgentTabView(service: modules.agents,
+                         onOpen: { host in
+                             if modules.agents.reveal(host: host) { controller.collapse() }
+                         },
+                         onContentHeight: { controller.setAgentContent($0) })
                 .padding(.top, layout.expandedContentTop)
         case .battery:
             BatteryTabView(battery: modules.battery)

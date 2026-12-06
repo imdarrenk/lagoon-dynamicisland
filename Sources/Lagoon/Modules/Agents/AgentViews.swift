@@ -641,6 +641,9 @@ struct AgentTabView: View {
     @ObservedObject var service: AgentService
     /// Go to the app a session runs in (by bundle ID).
     var onOpen: (String?) -> Void = { _ in }
+    /// The sessions' natural height (0 for the empty message), so the
+    /// island can fit it.
+    var onContentHeight: (CGFloat) -> Void = { _ in }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -676,6 +679,9 @@ struct AgentTabView: View {
             } else {
                 empty
             }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+            onContentHeight(service.focus == nil && service.recent.isEmpty ? 0 : h)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(Motion.small, value: service.sessions)

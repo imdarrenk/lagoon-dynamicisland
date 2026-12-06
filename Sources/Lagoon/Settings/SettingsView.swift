@@ -273,6 +273,7 @@ private struct NowPlayingPane: View {
             } footer: {
                 Text("How long a paused track stays beside the notch before the island hides it.")
             }
+            SpotifySection(account: SpotifyAccount.shared)
             if !prefs.mutedPlayers.isEmpty {
                 Section {
                     ForEach(prefs.mutedPlayers, id: \.self) { id in
@@ -293,6 +294,111 @@ private struct NowPlayingPane: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// Linking a Spotify account so Save knows what's in Liked Songs.
+private struct SpotifySection: View {
+    @ObservedObject var account: SpotifyAccount
+    private let copied = State(initialValue: false)
+
+    var body: some View {
+        Section {
+            if account.isConnected {
+                LabeledContent("Spotify Account") {
+                    HStack(spacing: 8) {
+                        StatusDot(ok: true)
+                        Text("Connected").foregroundStyle(.secondary)
+                        Button("Disconnect") { account.disconnect() }
+                    }
+                }
+            } else {
+                SetupStep(1, "Open the Spotify Dashboard",
+                          detail: "Log in with your Spotify account. Creating an app needs Premium.") {
+                    Button("Open") { NSWorkspace.shared.open(SpotifyAccount.dashboardURL) }
+                }
+                SetupStep(2, "Create an app",
+                          detail: "Choose Create app. Any name and description will do. Under APIs used, tick Web API, then agree to the terms.")
+                SetupStep(3, "Add this redirect URI",
+                          detail: "Paste it into Redirect URIs, choose Add, then Save.") {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(SpotifyAccount.redirectURI, forType: .string)
+                        copied.wrappedValue = true
+                    } label: {
+                        Label(copied.wrappedValue ? "Copied" : "Copy", systemImage: copied.wrappedValue ? "checkmark" : "doc.on.doc")
+                    }
+                }
+                Text(SpotifyAccount.redirectURI)
+                    .font(.callout.monospaced())
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .padding(.leading, 30)
+                SetupStep(4, "Paste the Client ID",
+                          detail: "Open your app's Settings in the dashboard and copy the Client ID.")
+                TextField("Client ID", text: $account.clientID, prompt: Text("Paste your Client ID"))
+                    .disabled(account.isConnecting)
+                SetupStep(5, "Connect",
+                          detail: "Spotify opens in your browser. Choose Agree to let Lagoon see and change your Liked Songs.") {
+                    if account.isConnecting {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Button("Cancel") { account.cancelSignIn() }
+                        }
+                    } else {
+                        Button("Connect…") { account.connect() }
+                            .disabled(account.clientID.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+            }
+            if let error = account.error {
+                Text(error).font(.callout).foregroundStyle(.red)
+            }
+        } header: {
+            Text("Spotify")
+        } footer: {
+            if account.isConnected {
+                Text("The Save button shows which songs are in your Liked Songs and saves them without bringing Spotify forward.")
+            } else {
+                Text("Connect Spotify to swap AirPlay for a Save button that adds songs to Liked Songs and shows which are already there. Spotify asks each person to use their own developer app, so it takes a few minutes to set up once. Lagoon keeps the sign-in in your Keychain and only asks for access to your library.")
+            }
+        }
+    }
+}
+
+/// One numbered step of a setup guide, with an optional action on the right.
+private struct SetupStep<Accessory: View>: View {
+    let number: Int
+    let title: String
+    let detail: String
+    let accessory: Accessory
+
+    init(_ number: Int, _ title: String, detail: String,
+         @ViewBuilder accessory: () -> Accessory = { EmptyView() }) {
+        self.number = number
+        self.title = title
+        self.detail = detail
+        self.accessory = accessory()
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text("\(number)")
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.white)
+                .frame(width: 20, height: 20)
+                .background(Circle().fill(Color.accentColor))
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(detail)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            accessory
+        }
     }
 }
 

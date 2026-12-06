@@ -457,13 +457,22 @@ struct TransportControls: View {
                             tint: repeatMode == .off ? .white.opacity(0.5) : service.accent,
                             label: "Repeat", feel: .bounce) { service.cycleRepeat() }
             Spacer(minLength: 4)
-            AirPlayPicker()
-                .frame(width: 26, height: 26)
-                .opacity(0.6)
-                .help("Audio Output")
+            if service.showsSave {
+                TransportButton(symbol: service.isSaved ? "checkmark.circle.fill" : "plus.circle", size: 17,
+                                tint: service.isSaved ? service.accent : .white.opacity(0.5),
+                                label: service.saveDestination?.label(saved: service.isSaved) ?? "Save",
+                                feel: .bounce) { service.toggleSave() }
+                    .onAppear { service.refreshSavedState() }
+            } else {
+                AirPlayPicker()
+                    .frame(width: 26, height: 26)
+                    .opacity(0.6)
+                    .help("Audio Output")
+            }
         }
         .padding(.horizontal, 6)
         .frame(height: 38)
+        .onAppear { service.refreshModes() }
     }
 }
 

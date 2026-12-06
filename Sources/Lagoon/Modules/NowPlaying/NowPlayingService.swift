@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// View model for Now Playing. Picks a backend (MediaRemote, else
@@ -21,6 +22,16 @@ final class NowPlayingService: ObservableObject {
     /// Second album colour, for the visualiser gradient.
     @Published private(set) var accent2: Color = NowPlayingService.placeholderAccent2
     @Published private(set) var backendName = ""
+    /// The current song is in Liked Songs (Spotify) or a Favourite (Music).
+    @Published private(set) var isSaved = false
+    /// Without a Spotify account linked, Spotify can't be asked whether a
+    /// song is liked, so this remembers the songs liked from the island.
+    private var likedInSpotify = Set<String>()
+    private let spotify = SpotifyAccount.shared
+    private var spotifyLink: AnyCancellable?
+    /// Shuffle and repeat as Spotify or Music reported them by script; these
+    /// win over whatever MediaRemote says.
+    private var scriptedModes: (bundleID: String, modes: PlayerModes.Modes)?
 
     private weak var controller: IslandController?
     private let prefs = Preferences.shared
@@ -37,6 +48,13 @@ final class NowPlayingService: ObservableObject {
 
     init(controller: IslandController) {
         self.controller = controller
+        // Connecting or disconnecting Spotify swaps AirPlay and Save.
+        spotifyLink = spotify.$isConnected.removeDuplicates().dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.objectWillChange.send()
+                self?.refreshSavedState()
+            }
+        }
     }
 
     func start() {
@@ -91,14 +109,128 @@ final class NowPlayingService: ObservableObject {
     func toggleShuffle() {
         let on = snapshot?.shuffle?.isOn ?? false
         let mode: ShuffleMode = on ? .off : .songs
-        send(.setShuffle(mode))
-        if var s = snapshot { s.shuffle = mode; optimistic(s) }
+        if let s = snapshot, PlayerModes.handles(s.bundleID) {
+            let id = s.bundleID
+            setModes(PlayerModes.Modes(shuffle: mode, repeatMode: s.repeatMode ?? .off), for: id)
+            Task { [weak self] in
+                await PlayerModes.setShuffle(mode.isOn, in: id)
+                self?.refreshModes()
+            }
+        } else {
+            send(.setShuffle(mode))
+            if var s = snapshot { s.shuffle = mode; optimistic(s) }
+        }
     }
 
     func cycleRepeat() {
-        let mode = (snapshot?.repeatMode ?? .off).next
-        send(.setRepeat(mode))
-        if var s = snapshot { s.repeatMode = mode; optimistic(s) }
+        if let s = snapshot, PlayerModes.handles(s.bundleID) {
+            let id = s.bundleID
+            let mode = PlayerModes.nextRepeat(after: s.repeatMode ?? .off, for: id)
+            setModes(PlayerModes.Modes(shuffle: s.shuffle ?? .off, repeatMode: mode), for: id)
+            Task { [weak self] in
+                await PlayerModes.setRepeat(mode, in: id)
+                self?.refreshModes()
+            }
+        } else {
+            let mode = (snapshot?.repeatMode ?? .off).next
+            send(.setRepeat(mode))
+            if var s = snapshot { s.repeatMode = mode; optimistic(s) }
+        }
+    }
+
+    /// Asks Spotify or Music for its shuffle and repeat, which MediaRemote
+    /// doesn't pass on reliably.
+    func refreshModes() {
+        guard let id = snapshot?.bundleID, PlayerModes.handles(id) else { return }
+        Task { [weak self] in
+            guard let modes = await PlayerModes.read(id) else { return }
+            self?.setModes(modes, for: id)
+        }
+    }
+
+    private func setModes(_ modes: PlayerModes.Modes, for bundleID: String) {
+        scriptedModes = (bundleID, modes)
+        guard var s = snapshot, s.bundleID == bundleID,
+              s.shuffle != modes.shuffle || s.repeatMode != modes.repeatMode else { return }
+        s.shuffle = modes.shuffle
+        s.repeatMode = modes.repeatMode
+        withAnimation(Motion.small) { snapshot = s }
+    }
+
+    /// Where the Save button sends the current song, if anywhere.
+    var saveDestination: SaveDestination? {
+        snapshot.flatMap { SaveDestination.forPlayer($0.bundleID) }
+    }
+
+    /// Save takes AirPlay's place only where it can show what's saved:
+    /// Music always, Spotify once an account is connected.
+    var showsSave: Bool {
+        switch saveDestination {
+        case .music: return true
+        case .spotify: return spotify.isConnected
+        default: return false
+        }
+    }
+
+    func toggleSave() {
+        guard let s = snapshot, let destination = SaveDestination.forPlayer(s.bundleID) else { return }
+        switch destination {
+        case .spotify where spotify.isConnected:
+            // Through the Web API: no keystroke, and the state is real.
+            let target = !isSaved
+            withAnimation(Motion.small) { isSaved = target }
+            Task { [weak self, spotify] in
+                var now: Bool?
+                if let uri = await LibrarySave.spotifyURI(matching: s.title) {
+                    _ = await spotify.setSaved(uri, target)
+                    now = await spotify.isSaved(uri)
+                }
+                guard let self, self.snapshot?.trackKey == s.trackKey else { return }
+                withAnimation(Motion.small) { self.isSaved = now ?? !target }
+            }
+        case .spotify:
+            LibrarySave.toggleSpotifyLike()
+            if likedInSpotify.remove(s.trackKey) == nil { likedInSpotify.insert(s.trackKey) }
+            withAnimation(Motion.small) { isSaved = likedInSpotify.contains(s.trackKey) }
+        case .music:
+            let target = !isSaved
+            withAnimation(Motion.small) { isSaved = target }
+            LibrarySave.setMusicFavourite(target) { [weak self] result in
+                guard let self, let result, self.snapshot?.trackKey == s.trackKey else { return }
+                withAnimation(Motion.small) { self.isSaved = result }
+            }
+        case .findInSpotify, .findInMusic:
+            LibrarySave.find(s, in: destination)
+            controller?.collapse()
+        }
+    }
+
+    /// Asks again whether the current song is saved (the player opening:
+    /// it may have been liked in Spotify or Music meanwhile).
+    func refreshSavedState() {
+        if let s = snapshot { refreshSaved(for: s, newSong: false) }
+    }
+
+    private func refreshSaved(for s: NowPlayingSnapshot, newSong: Bool = true) {
+        if newSong {
+            isSaved = s.bundleID == SaveDestination.spotifyID && likedInSpotify.contains(s.trackKey)
+        }
+        switch s.bundleID {
+        case SaveDestination.spotifyID where spotify.isConnected:
+            Task { [weak self, spotify] in
+                guard let uri = await LibrarySave.spotifyURI(matching: s.title),
+                      let saved = await spotify.isSaved(uri),
+                      let self, self.snapshot?.trackKey == s.trackKey else { return }
+                withAnimation(Motion.small) { self.isSaved = saved }
+            }
+        case SaveDestination.musicID:
+            LibrarySave.musicFavourite { [weak self] result in
+                guard let self, self.snapshot?.trackKey == s.trackKey else { return }
+                withAnimation(Motion.small) { self.isSaved = result ?? false }
+            }
+        default:
+            break
+        }
     }
 
     func openSourceApp() {
@@ -126,8 +258,8 @@ final class NowPlayingService: ObservableObject {
 
     // MARK: Updates
 
-    private func apply(_ new: NowPlayingSnapshot?) {
-        guard let new else {
+    private func apply(_ incoming: NowPlayingSnapshot?) {
+        guard var new = incoming else {
             // Players briefly report "nothing" between tracks; wait a moment.
             vanishTask?.cancel()
             vanishTask = Task { @MainActor [weak self] in
@@ -144,6 +276,10 @@ final class NowPlayingService: ObservableObject {
             return
         }
         vanishTask?.cancel()
+        if let m = scriptedModes, m.bundleID == new.bundleID {
+            new.shuffle = m.modes.shuffle
+            new.repeatMode = m.modes.repeatMode
+        }
 
         // A stale echo right after an optimistic change would flicker the UI.
         if Date() < optimisticUntil, let cur = snapshot, cur.trackKey == new.trackKey,
@@ -182,7 +318,12 @@ final class NowPlayingService: ObservableObject {
 
         var stored = new
         stored.artwork = nil  // don't keep megabytes of bytes around
+        let newSong = old?.trackKey != new.trackKey || old?.bundleID != new.bundleID
         if stored != snapshot { snapshot = stored }
+        if newSong {
+            refreshSaved(for: new)
+            refreshModes()
+        }
         updateActivity(for: new)
         // Tucked away: a new track, or playing again after a pause, brings
         // the music back out.
