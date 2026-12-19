@@ -18,9 +18,11 @@ enum PlayerModes {
         bundleID == SaveDestination.spotifyID || bundleID == SaveDestination.musicID
     }
 
-    /// Spotify's scripting only knows repeat on or off, so it skips Repeat One.
+    /// Spotify's scripting only knows repeat on or off; Repeat One goes
+    /// through the connected Spotify account, so without one it's skipped.
     static func nextRepeat(after mode: RepeatMode, for bundleID: String) -> RepeatMode {
-        bundleID == SaveDestination.spotifyID ? (mode == .off ? .all : .off) : mode.next
+        guard bundleID == SaveDestination.spotifyID, !SpotifyAccount.shared.canControlPlayback else { return mode.next }
+        return mode == .off ? .all : .off
     }
 
     static func read(_ bundleID: String) async -> Modes? {
@@ -37,8 +39,11 @@ enum PlayerModes {
             case "all": repeatMode = .all
             default: repeatMode = .off
             }
+        } else if result.atIndex(2)?.booleanValue ?? false {
+            // On: ask the account whether it's all or one.
+            repeatMode = await SpotifyAccount.shared.repeatMode() ?? .all
         } else {
-            repeatMode = (result.atIndex(2)?.booleanValue ?? false) ? .all : .off
+            repeatMode = .off
         }
         return Modes(shuffle: shuffle, repeatMode: repeatMode)
     }
@@ -47,6 +52,8 @@ enum PlayerModes {
         if bundleID == SaveDestination.musicID {
             let value = mode == .off ? "off" : mode == .one ? "one" : "all"
             _ = await run("tell application \"Music\" to if it is running then set song repeat to \(value)")
+        } else if await SpotifyAccount.shared.setRepeat(mode) {
+            return
         } else {
             _ = await run("tell application \"Spotify\" to if it is running then set repeating to \(mode != .off)")
         }

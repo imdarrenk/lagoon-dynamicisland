@@ -14,10 +14,10 @@ enum HitTestMask {
     ///   - metrics: the island's *target* metrics (where it is heading).
     ///   - padding: extra tolerance around the outline.
     static func contains(_ point: CGPoint, panelFrame: CGRect, metrics: IslandMetrics,
-                         padding: CGFloat, bottomPadding: CGFloat) -> Bool {
+                         padding: CGFloat, bottomPadding: CGFloat, shift: CGFloat = 0) -> Bool {
         guard panelFrame.contains(point) || abs(point.y - panelFrame.maxY) < 1 else { return false }
         // Convert to the SwiftUI canvas space (top-left origin).
-        let local = CGPoint(x: point.x - panelFrame.minX, y: panelFrame.maxY - point.y)
+        let local = CGPoint(x: point.x - panelFrame.minX - shift, y: panelFrame.maxY - point.y)
         let canvas = CGRect(origin: .zero, size: panelFrame.size)
         let padded = metrics.inset(by: padding, bottom: bottomPadding)
         // Clamp y so a cursor pinned to the very top edge still counts.

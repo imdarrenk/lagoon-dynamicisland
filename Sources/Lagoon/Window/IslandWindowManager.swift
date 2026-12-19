@@ -493,9 +493,10 @@ final class IslandWindowManager {
         let onShape = HitTestMask.contains(
             NSEvent.mouseLocation,
             panelFrame: panel.frame,
-            metrics: controller.targetMetrics,
+            metrics: controller.trimmed(controller.targetMetrics),
             padding: expanded ? 4 : 10,
-            bottomPadding: expanded ? 6 : 8
+            bottomPadding: expanded ? 6 : 8,
+            shift: controller.islandShift()
         )
         // A clicked tab shrank the island: the old area still counts until
         // the pointer is back on the island itself.
@@ -579,6 +580,7 @@ final class IslandWindowManager {
         let takeEvents = inside || trace || bubble || panel.allowsKey
         if panel.ignoresMouseEvents == takeEvents { panel.ignoresMouseEvents = !takeEvents }
         controller.pointerMoved(inside: inside)
+        controller.pointerTravelled(to: p)
     }
 
     // MARK: System notifications

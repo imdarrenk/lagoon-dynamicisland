@@ -43,14 +43,14 @@ Quit Lagoon and move it to the Trash. To remove its data too, delete `~/Library/
 Lagoon lives in the notch and in the menu bar.
 
 **The island**
-- **Hover** over the notch to peek at what's happening.
+- **Hover** over the notch to peek at what's happening. With several activities running, the main one first shows both its sides for a moment (Settings → General → Full View Duration).
 - **Click** to open the full panel. Click outside it, or move away, to close it.
 - **Swipe with two fingers** sideways on the open panel to switch tabs, or click a tab icon.
 - **Right-click** an activity to hide it until it changes, hide it for an hour, or mute a music app.
 
 **Tabs**
 - **Now Playing:** artwork, playback controls, scrubbing and an AirPlay button for Music, Spotify and other players. With Music, a Save button takes AirPlay's place and adds the song to Favourites. With Spotify, connect your account in Settings → Now Playing to get a Save button that adds songs to Liked Songs and shows which are already there (you'll need a Client ID from your own app in the Spotify Dashboard, which needs Premium). Click the title to open the app that's playing.
-- **Shelf:** drag files onto the notch to hold them. Drop on **Share** to AirDrop or share them. Drag them back out whenever you need them.
+- **Shelf:** drag files onto the notch to hold them. Drop on **Share** to AirDrop or share them. The Shelf keeps its own copies, so you can eject the disk they came from. Drag them back out whenever you need them, and Lagoon asks whether to remove them.
 - **Calendar:** today's events and a month view. Lagoon gives you a heads-up 10 minutes before a meeting.
 - **Mirror:** a quick camera check before a call.
 - **Claude Code:** see when your Claude Code sessions are working or waiting, and an estimate of your plan usage.

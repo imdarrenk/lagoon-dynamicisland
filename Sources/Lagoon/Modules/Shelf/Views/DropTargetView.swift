@@ -125,8 +125,8 @@ private struct DropZone: View {
         case .absorbing:
             Color.clear
         case .saved:
-            prompt(symbol: "checkmark.circle.fill", title: "Added \(drop.summary)",
-                   subtitle: "Click to open your Shelf", tint: DropCoordinator.Mode.hold.tint)
+            prompt(symbol: drop.copying ? "arrow.down.circle" : "checkmark.circle.fill", title: "\(drop.copying ? "Copying" : "Added") \(drop.summary)",
+                   subtitle: drop.copying ? "Wait before ejecting the disk" : "Click to open your Shelf", tint: DropCoordinator.Mode.hold.tint)
         case .sharing:
             ShareServiceRow(drop: drop)
         }

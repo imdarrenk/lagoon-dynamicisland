@@ -11,7 +11,7 @@ import Security
 /// so each person brings their own Client ID (from an app they make at
 /// developer.spotify.com). Sign-in is Authorization Code with PKCE: no
 /// client secret, the browser hands the code back to a one-off listener on
-/// 127.0.0.1, and only the refresh token is kept, in the Keychain.
+/// 127.0.0.1, and only the refresh token is kept, in a private file.
 @MainActor
 final class SpotifyAccount: ObservableObject {
     static let shared = SpotifyAccount()
@@ -19,8 +19,9 @@ final class SpotifyAccount: ObservableObject {
     static let port: UInt16 = 43821
     static let redirectURI = "http://127.0.0.1:\(port)/callback"
     static let dashboardURL = URL(string: "https://developer.spotify.com/dashboard")!
-    private static let scopes = "user-library-read user-library-modify"
+    private static let scopes = "user-library-read user-library-modify user-read-playback-state user-modify-playback-state"
     private static let clientIDKey = "spotifyClientID"
+    private static let scopesKey = "spotifyGrantedScopes"
 
     @Published var clientID: String {
         didSet { UserDefaults.standard.set(clientID, forKey: Self.clientIDKey) }
@@ -28,6 +29,9 @@ final class SpotifyAccount: ObservableObject {
     @Published private(set) var isConnected = false
     @Published private(set) var isConnecting = false
     @Published private(set) var error: String?
+    /// Whether the sign-in covers playback, which Repeat One needs. Accounts
+    /// connected before Lagoon asked for it have to connect again.
+    @Published private(set) var canControlPlayback = false
 
     private var accessToken: String?
     private var accessExpiry = Date.distantPast
@@ -37,7 +41,13 @@ final class SpotifyAccount: ObservableObject {
 
     private init() {
         clientID = UserDefaults.standard.string(forKey: Self.clientIDKey) ?? ""
-        isConnected = Keychain.read() != nil && !clientID.isEmpty
+        isConnected = TokenStore.read() != nil && !clientID.isEmpty
+        canControlPlayback = isConnected && Self.coversPlayback(UserDefaults.standard.string(forKey: Self.scopesKey))
+    }
+
+    private static func coversPlayback(_ scopes: String?) -> Bool {
+        let granted = Set((scopes ?? "").split(separator: " "))
+        return granted.contains("user-read-playback-state") && granted.contains("user-modify-playback-state")
     }
 
     // MARK: Sign-in
@@ -90,10 +100,12 @@ final class SpotifyAccount: ObservableObject {
 
     func disconnect() {
         cancelSignIn()
-        Keychain.delete()
+        TokenStore.delete()
         accessToken = nil
         accessExpiry = .distantPast
         isConnected = false
+        canControlPlayback = false
+        UserDefaults.standard.removeObject(forKey: Self.scopesKey)
         error = nil
     }
 
@@ -185,7 +197,7 @@ final class SpotifyAccount: ObservableObject {
               let access = json["access_token"] as? String else {
             // A revoked or expired refresh token: sign in again.
             if http.statusCode == 400, form["grant_type"] == "refresh_token" {
-                Keychain.delete()
+                TokenStore.delete()
                 isConnected = false
                 error = "Spotify signed Lagoon out. Connect again to see your Liked Songs."
             }
@@ -194,14 +206,18 @@ final class SpotifyAccount: ObservableObject {
         accessToken = access
         let expires = (json["expires_in"] as? Double) ?? 3600
         accessExpiry = Date().addingTimeInterval(expires - 60)
-        if let refresh = json["refresh_token"] as? String { Keychain.save(refresh) }
+        if let refresh = json["refresh_token"] as? String { TokenStore.save(refresh) }
+        if let scope = json["scope"] as? String {
+            UserDefaults.standard.set(scope, forKey: Self.scopesKey)
+            canControlPlayback = Self.coversPlayback(scope)
+        }
         error = nil
         return true
     }
 
     private func validToken() async -> String? {
         if let accessToken, Date() < accessExpiry { return accessToken }
-        guard let refresh = Keychain.read(), !clientID.isEmpty else { return nil }
+        guard let refresh = TokenStore.read(), !clientID.isEmpty else { return nil }
         guard await token(["grant_type": "refresh_token", "refresh_token": refresh, "client_id": clientID]) else { return nil }
         return accessToken
     }
@@ -221,24 +237,56 @@ final class SpotifyAccount: ObservableObject {
         await call(on ? "PUT" : "DELETE", "me/library", uri: uri) != nil
     }
 
-    private func call(_ method: String, _ path: String, uri: String, retry: Bool = true) async -> Data? {
+    private func call(_ method: String, _ path: String, uri: String) async -> Data? {
+        guard let (status, data) = await request(method, path, query: [.init(name: "uris", value: uri)]) else { return nil }
+        if status == 403 {
+            error = "Spotify refused the request. Check that your Spotify account is added under User Management in your Spotify app."
+        }
+        return (200..<300).contains(status) ? data : nil
+    }
+
+    private func request(_ method: String, _ path: String, query: [URLQueryItem],
+                         retry: Bool = true) async -> (Int, Data)? {
         guard isConnected, let token = await validToken() else { return nil }
         var c = URLComponents(string: "https://api.spotify.com/v1/\(path)")!
-        c.queryItems = [.init(name: "uris", value: uri)]
+        c.queryItems = query.isEmpty ? nil : query
         guard let url = c.url else { return nil }
         var req = URLRequest(url: url)
         req.httpMethod = method
+        req.timeoutInterval = 5
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         guard let (data, response) = try? await URLSession.shared.data(for: req),
               let http = response as? HTTPURLResponse else { return nil }
         if http.statusCode == 401, retry {
             accessToken = nil
-            return await call(method, path, uri: uri, retry: false)
+            return await request(method, path, query: query, retry: false)
         }
-        if http.statusCode == 403 {
-            error = "Spotify refused the request. Check that your Spotify account is added under User Management in your Spotify app."
+        return (http.statusCode, data)
+    }
+
+    // MARK: Playback
+
+    /// Spotify's repeat, including Repeat One, which its scripting can't
+    /// see. Nil when the sign-in doesn't cover playback, nothing is
+    /// playing, or the account isn't Premium.
+    func repeatMode() async -> RepeatMode? {
+        guard canControlPlayback,
+              let (status, data) = await request("GET", "me/player", query: []), status == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let state = json["repeat_state"] as? String else { return nil }
+        switch state {
+        case "track": return .one
+        case "context": return .all
+        default: return .off
         }
-        return (200..<300).contains(http.statusCode) ? data : nil
+    }
+
+    /// Sets repeat, Repeat One included. False if Spotify didn't take it.
+    func setRepeat(_ mode: RepeatMode) async -> Bool {
+        guard canControlPlayback else { return false }
+        let state = mode == .one ? "track" : mode == .all ? "context" : "off"
+        guard let (status, _) = await request("PUT", "me/player/repeat", query: [.init(name: "state", value: state)]) else { return false }
+        return (200..<300).contains(status)
     }
 
     // MARK: Helpers
@@ -262,37 +310,43 @@ final class SpotifyAccount: ObservableObject {
         return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
     }
 
-    /// The refresh token, as a generic password in the login keychain.
-    private enum Keychain {
-        static let base: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "app.lagoon.spotify",
-            kSecAttrAccount as String: "refresh-token",
-        ]
+    /// The refresh token, in a file only you can read (Application
+    /// Support/Lagoon, owner read and write only). Not the Keychain: Lagoon
+    /// has no Team ID, so the Keychain ties "Always Allow" to one exact
+    /// build and asks again after every update.
+    private enum TokenStore {
+        static var url: URL {
+            FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("Lagoon", isDirectory: true)
+                .appendingPathComponent("spotify-token")
+        }
 
         static func read() -> String? {
-            var q = base
-            q[kSecReturnData as String] = true
-            q[kSecMatchLimit as String] = kSecMatchLimitOne
-            var out: CFTypeRef?
-            guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
-                  let data = out as? Data else { return nil }
-            return String(data: data, encoding: .utf8)
+            guard let data = try? Data(contentsOf: url),
+                  let s = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !s.isEmpty else { return nil }
+            return s
         }
 
         static func save(_ token: String) {
-            let data = Data(token.utf8)
-            let update = [kSecValueData as String: data]
-            if SecItemUpdate(base as CFDictionary, update as CFDictionary) == errSecItemNotFound {
-                var add = base
-                add[kSecValueData as String] = data
-                add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-                SecItemAdd(add as CFDictionary, nil)
+            let fm = FileManager.default
+            let dir = url.deletingLastPathComponent()
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true,
+                                    attributes: [.posixPermissions: 0o700])
+            // Created private before the token goes in, then swapped in whole.
+            let tmp = dir.appendingPathComponent(".spotify-token-\(UUID().uuidString)")
+            guard fm.createFile(atPath: tmp.path, contents: Data(token.utf8),
+                                attributes: [.posixPermissions: 0o600]) else { return }
+            if fm.fileExists(atPath: url.path) {
+                _ = try? fm.replaceItemAt(url, withItemAt: tmp)
+            } else {
+                try? fm.moveItem(at: tmp, to: url)
             }
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         }
 
         static func delete() {
-            SecItemDelete(base as CFDictionary)
+            try? FileManager.default.removeItem(at: url)
         }
     }
 }

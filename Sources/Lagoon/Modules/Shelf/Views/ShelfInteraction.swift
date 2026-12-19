@@ -102,6 +102,7 @@ final class ShelfItemNSView: NSView, OwnsContextMenu {
 
     override func rightMouseDown(with event: NSEvent) {
         guard let item, let store else { return }
+        let controller = controller
         let menu = NSMenu()
         menu.autoenablesItems = false
         func add(_ title: String, _ symbol: String, _ action: @escaping () -> Void) {
@@ -109,9 +110,8 @@ final class ShelfItemNSView: NSView, OwnsContextMenu {
             mi.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             menu.addItem(mi)
         }
-        func addShare(_ items: [Any]) {
-            guard !items.isEmpty else { return }
-            let share = NSSharingServicePicker(items: items).standardShareMenuItem
+        func addShare(_ items: [ShelfItem]) {
+            guard let share = ShelfShare(items, store: store, controller: controller)?.menuItem else { return }
             share.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: nil)
             menu.addItem(share)
         }
@@ -122,12 +122,12 @@ final class ShelfItemNSView: NSView, OwnsContextMenu {
             if group.contains(where: \.isFileLike) {
                 add("Show in Finder", "folder") {
                     NSWorkspace.shared.activateFileViewerSelecting(group.flatMap { i -> [URL] in
-                        if case .files(let refs) = i.content { return refs.map(\.url) }
+                        if case .files(let refs) = i.content { return refs.map(\.workingURL) }
                         return []
                     })
                 }
             }
-            addShare(group.flatMap { store.shareItems(for: $0) })
+            addShare(group)
             menu.addItem(.separator())
             add("Deselect", "checkmark.circle") { ui?.selection.removeAll() }
             add("Delete \(group.count) Items", "trash") {
@@ -139,7 +139,7 @@ final class ShelfItemNSView: NSView, OwnsContextMenu {
             if item.canOpen { add("Open", "arrow.up.forward.app") { store.open(item) } }
             if item.isFileLike { add("Show in Finder", "folder") { store.reveal(item) } }
 
-            addShare(store.shareItems(for: item))
+            addShare([item])
 
             menu.addItem(.separator())
             add(item.pinned ? "Unpin" : "Pin", item.pinned ? "pin.slash" : "pin") { store.togglePin(item) }
@@ -149,18 +149,16 @@ final class ShelfItemNSView: NSView, OwnsContextMenu {
         // Keep the island open while the menu (or a share sheet from it) is up.
         controller?.setHold(.sharePicker, true)
         NSMenu.popUpContextMenu(menu, with: event, for: self)
-        let controller = controller
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { controller?.setHold(.sharePicker, false) }
     }
 }
 
-/// Starts a drag of one or more Shelf items. Held items are offered as a
-/// move (Finder moves files on the same disk; ⌥ copies), and leave the
-/// Shelf once they've actually gone; clipboard history only ever copies.
+/// Starts a drag of one or more Shelf items. Drags only ever copy, so the
+/// Shelf keeps its own file; held items then prompt "Remove from Shelf?".
 @MainActor
 enum ShelfDrag {
     static func begin(_ items: [ShelfItem], store: ShelfStore, drop: DropCoordinator?,
-                      from view: NSView, at p: NSPoint, event: NSEvent, onMoved: (() -> Void)? = nil) {
+                      from view: NSView, at p: NSPoint, event: NSEvent, onDropped: (() -> Void)? = nil) {
         let size = NSSize(width: 56, height: 56)
         var dragItems: [NSDraggingItem] = []
         for item in items {
@@ -178,9 +176,8 @@ enum ShelfDrag {
         let source = ShelfDragSource.shared
         source.drop = drop
         source.store = store
-        source.ids = Set(items.map(\.id))
-        source.movable = items.allSatisfy { $0.source == .held }
-        source.onMoved = onMoved
+        source.held = Set(items.filter { $0.source == .held }.map(\.id))
+        source.onDropped = onDropped
         let session = view.beginDraggingSession(with: dragItems, event: event, source: source)
         session.animatesToStartingPositionsOnCancelOrFail = true
         session.draggingFormation = .stack
@@ -214,23 +211,23 @@ final class ShelfDragSource: NSObject, NSDraggingSource {
     static let shared = ShelfDragSource()
     weak var drop: DropCoordinator?
     weak var store: ShelfStore?
-    var ids: Set<UUID> = []
-    var movable = false
-    var onMoved: (() -> Void)?
+    /// The dragged items that are held (not clipboard history).
+    var held: Set<UUID> = []
+    var onDropped: (() -> Void)?
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        guard context == .outsideApplication else { return [] }
-        return movable ? [.copy, .move, .generic] : .copy
+        context == .outsideApplication ? .copy : []
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
         MainActor.assumeIsolated {
             drop?.endInternalDrag()
-            if movable, !operation.isEmpty {
-                store?.finishDragOut(ids: ids, operation: operation)
-                onMoved?()
+            if !held.isEmpty, !operation.isEmpty {
+                store?.lend(ids: held)
+                onDropped?()
+                store?.onHandOff?(held)
             }
-            onMoved = nil
+            onDropped = nil
         }
     }
 }
@@ -401,26 +398,66 @@ final class PaddedTextFieldCell: NSTextFieldCell {
     }
 }
 
-/// The Shelf header's Share button: opens the system share picker under the
-/// button and keeps the island open until a service is chosen or it's dismissed.
+/// One trip to the system share picker, from a card's menu or the header's
+/// Share button. Once the items have been sent, held ones prompt
+/// "Remove from Shelf?".
 @MainActor
-final class ShelfSharer: NSObject, NSSharingServicePickerDelegate {
-    static let shared = ShelfSharer()
+final class ShelfShare: NSObject, NSSharingServicePickerDelegate, NSSharingServiceDelegate {
+    private let ids: Set<UUID>
+    private let picker: NSSharingServicePicker
+    private weak var store: ShelfStore?
     private weak var controller: IslandController?
 
-    func share(_ items: [Any], from view: NSView, controller: IslandController) {
-        guard !items.isEmpty else { return }
+    /// AppKit only holds its delegates weakly. The latest picker, and
+    /// anything still being sent.
+    private static var latest: ShelfShare?
+    private static var sending: Set<ShelfShare> = []
+
+    init?(_ items: [ShelfItem], store: ShelfStore, controller: IslandController?) {
+        let things = items.flatMap { store.shareItems(for: $0) }
+        guard !things.isEmpty else { return nil }
+        ids = Set(items.filter { $0.source == .held }.map(\.id))
+        picker = NSSharingServicePicker(items: things)
+        self.store = store
         self.controller = controller
-        controller.setHold(.sharePicker, true)
-        let picker = NSSharingServicePicker(items: items)
+        super.init()
         picker.delegate = self
+        Self.latest = self
+    }
+
+    var menuItem: NSMenuItem { picker.standardShareMenuItem }
+
+    /// Opens the picker under a button, keeping the island open until a
+    /// service is chosen or it's dismissed.
+    func show(from view: NSView) {
+        controller?.setHold(.sharePicker, true)
         NSApp.activate(ignoringOtherApps: true)
         picker.show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
     }
 
     nonisolated func sharingServicePicker(_ picker: NSSharingServicePicker,
-                                          didChoose service: NSSharingService?) {
-        MainActor.assumeIsolated { controller?.setHold(.sharePicker, false) }
+                                          delegateFor service: NSSharingService) -> NSSharingServiceDelegate? { self }
+
+    nonisolated func sharingServicePicker(_ picker: NSSharingServicePicker, didChoose service: NSSharingService?) {
+        MainActor.assumeIsolated {
+            controller?.setHold(.sharePicker, false)
+            guard service != nil else { return }
+            store?.lend(ids: ids)
+            Self.sending.insert(self)
+        }
+    }
+
+    nonisolated func sharingService(_ service: NSSharingService, didShareItems items: [Any]) {
+        MainActor.assumeIsolated {
+            Self.sending.remove(self)
+            guard !ids.isEmpty else { return }
+            store?.lend(ids: ids)
+            store?.onHandOff?(ids)
+        }
+    }
+
+    nonisolated func sharingService(_ service: NSSharingService, didFailToShareItems items: [Any], error: Error) {
+        MainActor.assumeIsolated { _ = Self.sending.remove(self) }
     }
 }
 

@@ -61,6 +61,14 @@ final class CalendarService: ObservableObject {
     @Published private(set) var events: [CalendarEvent] = []
     /// The event the heads-up activity is about.
     @Published private(set) var upcoming: CalendarEvent?
+    /// Every event whose heads-up is showing right now (overlapping
+    /// meetings), soonest first. `upcoming` is one of them.
+    @Published private(set) var concurrent: [CalendarEvent] = [] {
+        didSet { controller.setCalendarStacked(concurrent.count > 1) }
+    }
+    var concurrentIndex: Int { concurrent.firstIndex { $0.id == upcoming?.id && $0.start == upcoming?.start } ?? 0 }
+    /// The event the user stepped to in the peek; held until it ends.
+    private var chosenKey: String?
     /// The Calendar tab shows the heads-up event in full (set when the
     /// island is opened from that event) instead of the day and month.
     /// The island is open on the current event rather than the day and month.
@@ -356,7 +364,11 @@ final class CalendarService: ObservableObject {
             .filter { !$0.isAllDay && hideAt($0) > now && !dismissed.contains(Self.dismissKey($0)) }
         // Of the events showing now, the one that starts last: a meeting
         // about to begin takes over from a long one already running.
-        let showing = candidates.filter { showAt($0) <= now }.max { $0.start < $1.start }
+        let open = candidates.filter { showAt($0) <= now }.sorted { $0.start < $1.start }
+        concurrent = open
+        let chosen = open.first { Self.dismissKey($0) == chosenKey }
+        if chosen == nil { chosenKey = nil }
+        let showing = chosen ?? open.max { $0.start < $1.start }
         let later = candidates.filter { showAt($0) > now }.map(showAt).min()
         guard showing != nil || later != nil else {
             setUpcoming(nil)
@@ -380,16 +392,42 @@ final class CalendarService: ObservableObject {
         "\(e.id)@\(e.start.timeIntervalSinceReferenceDate)"
     }
 
-    /// Clears the current heads-up (the event itself is untouched).
+    /// Clears the current heads-up (the event itself is untouched). With
+    /// others at the same time, the next one takes its place.
     func dismissHeadsUp() {
         guard let e = upcoming else { return }
-        dismissed.insert(Self.dismissKey(e))
-        if e.id.hasPrefix("demo-") { setUpcoming(nil) } else { scheduleHeadsUp() }
+        let key = Self.dismissKey(e)
+        dismissed.insert(key)
+        if chosenKey == key { chosenKey = nil }
+        if e.id.hasPrefix("demo-") {
+            concurrent.removeAll { Self.dismissKey($0) == key }
+            if let next = concurrent.last { peeked.insert(next.id); setUpcoming(next) } else { setUpcoming(nil) }
+        } else {
+            // The next one is already in view: don't peek it again.
+            concurrent.forEach { peeked.insert($0.id) }
+            scheduleHeadsUp()
+        }
+    }
+
+    /// The peek's "1/2" button: shows the next event at the same time.
+    func showNextConcurrent() {
+        guard concurrent.count > 1 else { return }
+        show(concurrent[(concurrentIndex + 1) % concurrent.count])
+    }
+
+    /// Picks one of the events happening at the same time to show.
+    func show(_ event: CalendarEvent) {
+        guard concurrent.contains(event), event != upcoming else { return }
+        Haptics.tap()
+        chosenKey = Self.dismissKey(event)
+        peeked.insert(event.id)
+        withAnimation(Motion.small) { upcoming = event }
     }
 
     private func setUpcoming(_ event: CalendarEvent?) {
         upcoming = event
         guard let event else {
+            concurrent = []
             controller.remove(.calendar)
             return
         }
@@ -418,6 +456,12 @@ final class CalendarService: ObservableObject {
                                  calendarTitle: "Work", isHoliday: false, isBirthday: false, location: "Room 4",
                                  meetingURL: URL(string: "https://meet.google.com/abc-defg-hij"),
                                  notes: "Walk through the new island tab bar and the event view.")
+        // A second one simulated while the first is showing: they overlap.
+        if let current = upcoming, current.id.hasPrefix("demo-") {
+            concurrent = (concurrent.isEmpty ? [current] : concurrent) + [fake]
+        } else {
+            concurrent = [fake]
+        }
         setUpcoming(fake)
         DispatchQueue.main.asyncAfter(deadline: .now() + 180) { [weak self] in
             MainActor.assumeIsolated {

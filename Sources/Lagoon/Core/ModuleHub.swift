@@ -10,6 +10,7 @@ final class ModuleHub {
     let clipboard: ClipboardMonitor
     let drop: DropCoordinator
     let shelfUI = ShelfUIState()
+    let shelfPrompt: ShelfRemovalPrompt
     let hud: HUDService
     let battery: BatteryService
     let bluetooth: BluetoothService
@@ -31,6 +32,7 @@ final class ModuleHub {
         shelf = ShelfStore()
         clipboard = ClipboardMonitor(store: shelf)
         drop = DropCoordinator(controller: controller, store: shelf)
+        shelfPrompt = ShelfRemovalPrompt(controller: controller, store: shelf)
         hud = HUDService(controller: controller)
         battery = BatteryService(controller: controller)
         bluetooth = BluetoothService(controller: controller)

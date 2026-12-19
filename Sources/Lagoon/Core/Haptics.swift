@@ -34,6 +34,19 @@ enum Haptics {
         last = Date().addingTimeInterval(0.15)
     }
 
+    /// Taps in a rhythm (seconds from now), e.g. the two clicks of the
+    /// unlock sound, so what you feel lands with what you hear.
+    static func pattern(_ times: [TimeInterval]) {
+        guard let end = times.max(), ready(min: 0.15) else { return }
+        for t in times {
+            if t <= 0 { perform(); continue }
+            DispatchQueue.main.asyncAfter(deadline: .now() + t) {
+                MainActor.assumeIsolated { perform() }
+            }
+        }
+        last = Date().addingTimeInterval(end)
+    }
+
     /// One tap per interaction: anything inside this window (e.g. a press
     /// followed by the action it triggers) is swallowed.
     private static func ready(min interval: TimeInterval) -> Bool {

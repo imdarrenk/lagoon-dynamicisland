@@ -305,7 +305,11 @@ final class HUDService: ObservableObject {
         let from = recent ? brightnessWritten : BrightnessControl.brightness
         brightnessTarget = target
         brightnessFade?.invalidate()
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, abs(target - from) > 0.001 else {
+        // 0% switches the backlight off rather than dimming it, and the
+        // fade's tail lingers on near-zero values that still light it, so
+        // the step to off goes at once, like the system's.
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, target > 0.001,
+              abs(target - from) > 0.001 else {
             brightnessFade = nil
             writeBrightness(target)
             return

@@ -19,8 +19,9 @@ enum IslandState: Int, Comparable {
 
 enum IslandTab: String, CaseIterable, Identifiable {
     /// Live tabs, leftmost: in the bar only while their activity is running
-    /// (Drives only while a drive is connected).
-    case battery, device, download, drives
+    /// (Drives only while a drive is connected, Devices while an accessory
+    /// is), Devices right beside Mirror.
+    case battery, download, drives, device
     case mirror, nowPlaying, shelf, calendar, agents
     var id: String { rawValue }
 
@@ -47,7 +48,7 @@ enum IslandTab: String, CaseIterable, Identifiable {
         case .drives: "Drives"
         case .agents: "Claude Code"
         case .battery: "Battery"
-        case .device: "Bluetooth"
+        case .device: "Devices"
         case .download: "Downloads"
         }
     }
@@ -207,8 +208,10 @@ struct IslandLayout: Equatable {
         // Measured by the tab itself: fit it exactly, whatever the text
         // (a long status, monospaced commands) makes of the rows.
         if agentContent > 0 {
-            m.height = min((expandedContentTop + agentContent + expandedBottomInset + 6).rounded(),
-                           expanded.height + 90)
+            // As tall as it needs, up to what the window has room for.
+            let ceiling = max(expanded.height + 90, mirror(scale: Self.mirrorScales.upperBound).height)
+                - (agentUsage ? Self.agentUsageHeight : 0)
+            m.height = min((expandedContentTop + agentContent + expandedBottomInset + 6).rounded(), ceiling)
             return m
         }
         // Nothing running: the latest finished runs under a "Recent"
@@ -256,6 +259,17 @@ struct IslandLayout: Equatable {
         m.height = min((expandedContentTop + 40 + expandedBottomInset).rounded(), expanded.height)
         return m
     }
+    /// The Devices tab: a row per accessory (up to three, then it
+    /// scrolls), then a row of buttons.
+    var expandedDevices: IslandMetrics {
+        guard deviceRows > 0 else { return expandedActivity }
+        var m = expandedCalendar
+        let r = CGFloat(min(deviceRows, 3))
+        m.height = min((expandedContentTop + r * 40 + (r - 1) * 8 + 14 + 28 + expandedBottomInset).rounded(),
+                       max(expanded.height, expandedContentTop + 3 * 40 + 16 + 14 + 28 + expandedBottomInset))
+        return m
+    }
+
     /// The battery, device and download tabs.
     var expandedActivity: IslandMetrics {
         var m = expandedCalendar
@@ -274,7 +288,8 @@ struct IslandLayout: Equatable {
         IslandTab.allCases.filter {
             switch $0 {
             case .drives: showDrives
-            case .battery, .device, .download: liveTabs.contains($0)
+            case .device: showDevices || liveTabs.contains($0)
+            case .battery, .download: liveTabs.contains($0)
             default: true
             }
         }
@@ -282,6 +297,10 @@ struct IslandLayout: Equatable {
     /// Battery / device / download tabs, picked as the island opens.
     var liveTabs: Set<IslandTab> = []
     var showDrives = false
+    /// Connected accessories (headphones, keyboards…): the Devices tab
+    /// stays while there are any, one row each.
+    var showDevices: Bool { deviceRows > 0 }
+    var deviceRows = 0
     var tabBarGap: CGFloat { 10 }
 
     /// The tab pill's frame in canvas coordinates (top-left origin).
@@ -319,7 +338,11 @@ struct IslandLayout: Equatable {
 
     /// Height of the side pills beside the island (split tile, tucked
     /// pill): the proportions of the menu bar's camera indicator.
-    var sideHeight: CGFloat { max(26, (notch.height * 0.84).rounded()) }
+    /// Sized and centred on the menu bar itself, so Island Height never
+    /// pushes them below it.
+    var sideHeight: CGFloat { max(26, (baseNotch.height * 0.84).rounded()) }
+    /// Top of a side pill of height `h`, centred in the menu bar.
+    func sideTop(_ h: CGFloat) -> CGFloat { (baseNotch.height - h) / 2 }
     /// Fully round ends, like that indicator.
     var sideRadius: CGFloat { sideHeight / 2 }
     /// A lone glyph sits in a pill about twice as wide as it is tall.
@@ -327,8 +350,12 @@ struct IslandLayout: Equatable {
 
     /// Width of the split pill: music carries its audio bars beside the art.
     func bubbleWidth(_ id: ActivityID?) -> CGFloat {
-        id == .nowPlaying ? sideHeight + 25 : sidePillWidth
+        if id == .nowPlaying { return sideHeight + 25 }
+        // Calendar with several events at once carries a count beside it.
+        if id == .calendar, calendarStacked { return (sidePillWidth + sideHeight * 0.6).rounded() }
+        return sidePillWidth
     }
+    var calendarStacked = false
 
     /// Size of the transparent panel: room for the expanded island, its
     /// overshoot and its shadow (and the split bubble beside compact).
@@ -459,7 +486,9 @@ final class IslandController: ObservableObject {
         return sideQueue.first { $0.id != shown }
     }
     /// Which activity the current peek is about.
-    @Published private(set) var peekActivity: ActivityID?
+    @Published private(set) var peekActivity: ActivityID? {
+        didSet { if let q = askingPeek, peekActivity != q { askingPeek = nil } }
+    }
     /// The hover switcher is open (compact, slightly enlarged, scrollable).
     @Published private(set) var switcherOpen = false
     /// Swipe-up dismissal in flight: content fades and the island shrinks
@@ -758,6 +787,23 @@ final class IslandController: ObservableObject {
         return min(IslandLayout.mirrorScales.upperBound, max(IslandLayout.mirrorScales.lowerBound, s))
     }
 
+    /// Accessories connected or gone: the Devices tab comes and goes with
+    /// them, and fits their rows.
+    func setDeviceRows(_ n: Int) {
+        guard n != layout.deviceRows else { return }
+        withAnimation(Motion.wings) {
+            objectWillChange.send()
+            layout.deviceRows = n
+            if state == .expanded, selectedTab == .device {
+                if n == 0, !isActive(.device) {
+                    selectedTab = .nowPlaying
+                }
+                cancelMorph()
+                shape = targetMetrics
+            }
+        }
+    }
+
     /// A drive was attached or the last one removed: the Drives tab
     /// comes and goes with it.
     func setDrivesTab(_ on: Bool) {
@@ -765,6 +811,15 @@ final class IslandController: ObservableObject {
         objectWillChange.send()
         layout.showDrives = on
         if !on, selectedTab == .drives { withAnimation(Motion.small) { selectedTab = .nowPlaying } }
+    }
+
+    /// Several calendar events at once: its side pill widens for the count.
+    func setCalendarStacked(_ on: Bool) {
+        guard on != layout.calendarStacked else { return }
+        withAnimation(Motion.wings) {
+            objectWillChange.send()
+            layout.calendarStacked = on
+        }
     }
 
     /// The agent's step count changed: a peeking agent springs to fit.
@@ -835,11 +890,14 @@ final class IslandController: ObservableObject {
         if tuneKind == .mirrorSize { return layout.expandedMirror }
         let base: IslandMetrics
         if state == .compact, primary?.id == .hud { base = layout.compactHUD }
-        else if state == .compact, primary?.wideWings == true { base = layout.compactWide }
+        // Wide wings make room for a label on the right; trimmed beside
+        // the bubble that side is hidden, so the left keeps the usual width.
+        else if state == .compact, primary?.wideWings == true, !trimsWing(in: state) { base = layout.compactWide }
         else if state == .peek, peekActivity == .device || peekActivity == .drive || peekActivity == .shelf { base = layout.peekDevice }
         else if state == .peek, peekActivity == .agent { base = layout.peekAgent }
         else if state == .expanded, showsLockPanel { base = layout.expandedLocked }
-        else if state == .expanded, [.battery, .device, .download].contains(selectedTab) { base = layout.expandedActivity }
+        else if state == .expanded, selectedTab == .device { base = layout.expandedDevices }
+        else if state == .expanded, [.battery, .download].contains(selectedTab) { base = layout.expandedActivity }
         else if state == .expanded, selectedTab == .mirror { base = layout.expandedMirror }
         else if state == .expanded, selectedTab == .nowPlaying { base = layout.expandedMusic }
         else if state == .expanded, selectedTab == .calendar { base = layout.expandedCalendar }
@@ -912,8 +970,23 @@ final class IslandController: ObservableObject {
     func updateGeometry(_ g: NotchGeometry) {
         guard g != geometry else { return }
         geometry = g
-        layout = IslandLayout(baseNotch: g.notchSize, extraHeight: Self.extraHeight,
-                              mirrorScale: Self.mirrorScale)
+        // A new screen changes the notch, not what the tabs measured of
+        // themselves: carry that over, or the island falls back to its
+        // estimates (and cuts off the Claude Code tab) until it changes.
+        var fresh = IslandLayout(baseNotch: g.notchSize, extraHeight: Self.extraHeight,
+                                 mirrorScale: Self.mirrorScale)
+        fresh.showDrives = layout.showDrives
+        fresh.drivesContent = layout.drivesContent
+        fresh.agentContent = layout.agentContent
+        fresh.agentUsage = layout.agentUsage
+        fresh.agentRecent = layout.agentRecent
+        fresh.agentRows = layout.agentRows
+        fresh.agentOthers = layout.agentOthers
+        fresh.agentActive = layout.agentActive
+        fresh.liveTabs = layout.liveTabs
+        fresh.calendarStacked = layout.calendarStacked
+        fresh.deviceRows = layout.deviceRows
+        layout = fresh
         cancelMorph()
         var t = Transaction()
         t.disablesAnimations = true
@@ -945,6 +1018,18 @@ final class IslandController: ObservableObject {
     func peekActionsHover(_ inside: Bool) {
         guard inside != peekActionsHovered else { return }
         peekActionsHovered = inside
+        // The same in the wings (the calendar's clear button): resting there
+        // doesn't open the island; moving back onto the rest of it does,
+        // after the usual rest.
+        if state == .compact {
+            if inside {
+                switcherOpenTask?.cancel(); switcherOpenTask = nil
+                hoverPeekTask?.cancel(); hoverPeekTask = nil
+            } else if pointerInside, switcherOpen {
+                armSwitcherExpand()
+            }
+            return
+        }
         guard state == .peek else { return }
         if inside {
             peekExpandTask?.cancel(); peekExpandTask = nil
@@ -1059,10 +1144,15 @@ final class IslandController: ObservableObject {
     /// track), then settles back to compact. Ignored while expanded.
     func peek(_ id: ActivityID, duration: TimeInterval = 2.8) {
         guard state < .drop, let a = activities[id], !minimized.contains(id) || previewing == id else { return }
+        // A track change doesn't talk over a question; an alert does.
+        if let q = askingPeek, q != id, state == .peek, a.priority <= .nowPlaying { return }
+        if askingPeek != id { askingPeek = nil }
         // Don't let a track change peek over a HUD or an alert.
         if let p = primary, p.id != id, p.isTransient, p.priority > a.priority { return }
         let wasPeek = state == .peek && peekActivity != id
         peekFollowsPointer = false
+        peekFromBubble = false
+        sidePeekOrigin = nil
         peekActivity = id
         go(to: .peek)
         // Already peeking something else: resize to this peek's width.
@@ -1081,6 +1171,39 @@ final class IslandController: ObservableObject {
             }
             self.endPeek()
         }
+    }
+
+    /// The peek that's asking something (the Shelf's "Remove from Shelf?").
+    /// Hovering holds it open for its buttons instead of opening the island.
+    private(set) var askingPeek: ActivityID? {
+        didSet { if oldValue != nil, askingPeek == nil { onAskEnded?() } }
+    }
+    var onAskEnded: (() -> Void)?
+
+    /// Whether the island is free to ask something now.
+    func canAsk(_ id: ActivityID) -> Bool {
+        state < .drop && activities[id] != nil && !screenLocked && !dismissing && !tuning && holds.isEmpty
+    }
+
+    /// Peeks at an activity to ask about it, even while it's tucked away.
+    /// False if something more important has the island.
+    func ask(_ id: ActivityID, duration: TimeInterval = 8) -> Bool {
+        guard canAsk(id) else { return false }
+        let tucked = minimized.contains(id)
+        let before = previewing
+        if tucked { previewing = id }
+        peek(id, duration: duration)
+        guard state == .peek, peekActivity == id else {
+            if tucked { previewing = before }
+            return false
+        }
+        askingPeek = id
+        return true
+    }
+
+    func endAsk() {
+        guard askingPeek != nil else { return }
+        endPeek()
     }
 
     /// A hovered peek with other activities running shows page dots, so a
@@ -1170,7 +1293,8 @@ final class IslandController: ObservableObject {
         if isActive(.download) { live.insert(.download) }
         if let source, let t = Self.liveTab(for: source) { live.insert(t) }
         if live != layout.liveTabs { objectWillChange.send(); layout.liveTabs = live }
-        if Self.liveTab(for: selectedTab) && !live.contains(selectedTab) { selectedTab = .nowPlaying }
+        if Self.liveTab(for: selectedTab) && !live.contains(selectedTab),
+           !(selectedTab == .device && layout.showDevices) { selectedTab = .nowPlaying }
         if peekTab == nil, let source { peekTab = Self.liveTab(for: source) }
         if state == .drop {
             selectedTab = .shelf
@@ -1542,15 +1666,31 @@ final class IslandController: ObservableObject {
     private var peekFromBubble = false
     private var bubbleSlideReset: Task<Void, Never>?
 
-    /// Resting on a side tile: it slides into the island and opens in its
-    /// peek (the main activity takes its place beside it). Moving away
-    /// lets the peek go and the tiles slide back.
+    /// Resting on a side tile makes it the main activity: it slides into
+    /// the island and the old main activity takes its place beside it.
+    /// The pointer is then over the swapped tile, so it has to leave and
+    /// come back before the tiles swap again.
+    /// Where the pointer was when a side tile's hover peeked it: moving on
+    /// from there opens the island on it.
+    private var sidePeekOrigin: CGPoint?
+
+    /// Every pointer move: after a side tile's peek, moving the pointer
+    /// (on the peek or the tile) opens the island on that activity.
+    func pointerTravelled(to p: CGPoint) {
+        guard let o = sidePeekOrigin else { return }
+        guard state == .peek, peekFromBubble, !dismissing else { sidePeekOrigin = nil; return }
+        guard pointerInside, !peekActionsHovered, !fingersDown,
+              hypot(p.x - o.x, p.y - o.y) > 10 else { return }
+        sidePeekOrigin = nil
+        if let id = peekActivity, let a = activities[id] { openingTab = Self.tab(for: a) }
+        expand()
+    }
+
     func setBubbleHovered(_ on: Bool) {
         guard !tuning || !on else { return }
         bubbleHovered = on
         bubblePeekTask?.cancel(); bubblePeekTask = nil
         if on {
-            Haptics.tap()
             guard state == .compact, !dismissing, !screenLocked, let s = secondary else { return }
             bubbleSlideReset?.cancel()
             bubbleSliding = true
@@ -1561,20 +1701,22 @@ final class IslandController: ObservableObject {
                 self.bubblePeekTask = nil
                 guard self.bubbleHovered, self.state == .compact, !self.dismissing,
                       self.secondary?.id == s.id else { return }
-                self.peek(s.id, duration: 2)
-                if self.state == .peek {
-                    self.peekFollowsPointer = true
-                    self.peekFromBubble = true
-                }
+                self.pinnedID = s.id
+                self.reevaluate()
+                Haptics.tap()
+                self.settleBubbleSlide()
+                // And peeks it; moving on from there opens it.
+                guard self.canPeek(self.activities[s.id]) else { return }
+                self.peek(s.id, duration: 2.8)
+                guard self.state == .peek else { return }
+                self.peekFollowsPointer = true
+                self.peekFromBubble = true
+                self.sidePeekOrigin = NSEvent.mouseLocation
             }
-        } else if state == .peek, peekFollowsPointer, !pointerInside {
-            collapseTask?.cancel()
-            collapseTask = after(0.25) { [weak self] in
-                guard let self, !self.pointerInside, !self.bubbleHovered else { return }
-                self.endPeek()
-            }
+        } else {
+            settleBubbleSlide()
+            closeSwitcherSoon()
         }
-        if !on { settleBubbleSlide() }
     }
 
     /// Back to the plain droplet once the tiles have slid home.
@@ -1594,10 +1736,40 @@ final class IslandController: ObservableObject {
     /// The split bubble beside the wings (music next to Claude Code).
     var bubbleVisible: Bool { (state == .compact || state == .peek) && secondary != nil && !dismissing && !screenLocked }
 
+    /// With the split bubble beside it, the compact island drops its right
+    /// wing: the left edge stays put and the right edge stops at the notch's,
+    /// so the bubble sits right beside the notch. Hovering the island brings
+    /// the right wing back for a moment, pushing the bubble along.
+    var trimsWing: Bool { trimsWing(in: state) }
+
+    /// Whether the island would be trimmed in `s` (asked while sizing a
+    /// state it is still heading for, e.g. back from a peek).
+    private func trimsWing(in s: IslandState) -> Bool {
+        s == .compact && !switcherOpen && !dismissing && !screenLocked
+            && sideQueue.contains { $0.id != primary?.id }
+    }
+
+    func islandTrim(metrics: IslandMetrics? = nil) -> CGFloat {
+        guard trimsWing else { return 0 }
+        let m = metrics ?? targetMetrics
+        return max(0, ((m.width - layout.notch.width) / 2).rounded())
+    }
+
+    /// How far the trimmed island's centre sits left of the notch's.
+    func islandShift() -> CGFloat { -islandTrim() / 2 }
+
+    /// The island's outline with the trim taken off (still centred; offset
+    /// it by `islandShift()`).
+    func trimmed(_ m: IslandMetrics) -> IslandMetrics {
+        var t = m
+        t.width -= islandTrim()
+        return t
+    }
+
     func bubbleRect(canvasWidth: CGFloat, metrics: IslandMetrics? = nil) -> CGRect {
         let m = metrics ?? targetMetrics
         let h = layout.sideHeight
-        return CGRect(x: canvasWidth / 2 + m.outerWidth / 2 + 6, y: (layout.notch.height - h) / 2,
+        return CGRect(x: canvasWidth / 2 + m.outerWidth / 2 - islandTrim(metrics: m) + 6, y: layout.sideTop(h),
                       width: layout.bubbleWidth(secondary?.id), height: h)
     }
 
@@ -1616,8 +1788,8 @@ final class IslandController: ObservableObject {
         let size = Self.traceSize(count: tuckedIDs.count, height: layout.sideHeight)
         // After the music bubble when it's showing.
         let afterBubble = bubbleVisible ? layout.bubbleWidth(secondary?.id) + 6 : 0
-        return CGRect(x: canvasWidth / 2 + m.outerWidth / 2 + 6 + afterBubble,
-                      y: (layout.notch.height - size.height) / 2,
+        return CGRect(x: canvasWidth / 2 + m.outerWidth / 2 - islandTrim(metrics: m) + 6 + afterBubble,
+                      y: layout.sideTop(size.height),
                       width: size.width, height: size.height)
     }
 
@@ -1633,12 +1805,14 @@ final class IslandController: ObservableObject {
     }
 
     private var tracePreviewTask: Task<Void, Never>?
+    private var traceHovered = false
 
     /// Pointer on the tucked trace: preview the newest tucked activity in its
     /// peek without un-tucking it. Leaving the peek ends the preview.
     func setTracePreview(_ on: Bool) {
         tracePreviewTask?.cancel(); tracePreviewTask = nil
-        guard on else { return }
+        traceHovered = on
+        guard on else { closeSwitcherSoon(); return }
         // A short rest first, so passing over the trace doesn't pop it open.
         tracePreviewTask = after(0.2) { [weak self] in
             guard let self else { return }
@@ -1790,7 +1964,7 @@ final class IslandController: ObservableObject {
               !peekBlockedUntilLeave, canPeek(primary) else { return }
         // Claude Code alone: resting on it opens the island on its tab (after
         // the same short hold, so a hover-and-swipe-up can still dismiss it).
-        // With others running it offers the switcher dots like the rest.
+        // With others running it shows in full, then peeks, like the rest.
         if primary?.id == .agent, ongoing.count <= 1 {
             hoverPeekTask?.cancel()
             hoverPeekTask = after(prefs.peekDelay) { [weak self] in
@@ -1803,7 +1977,7 @@ final class IslandController: ObservableObject {
             }
             return
         }
-        if let id = hoverPeekID(primary) {
+        if !bubbleVisible, let id = hoverPeekID(primary) {
             hoverPeekTask?.cancel()
             hoverPeekTask = after(prefs.peekDelay) { [weak self] in
                 guard let self else { return }
@@ -1849,7 +2023,7 @@ final class IslandController: ObservableObject {
         peekTask?.cancel()
         peekTask = nil
         peekExpandTask?.cancel()
-        if peekFromBubble { peekExpandTask = nil; return }
+        if peekFromBubble || askingPeek != nil { peekExpandTask = nil; return }
         guard prefs.expandOnHover, !fingersDown else { peekExpandTask = nil; return }
         peekExpandTask = after(prefs.openDelay) { [weak self] in
             guard let self else { return }
@@ -1862,13 +2036,53 @@ final class IslandController: ObservableObject {
 
     private func armSwitcherExpand() {
         switcherOpenTask?.cancel()
-        guard prefs.expandOnHover, !fingersDown else { switcherOpenTask = nil; return }
+        if bubbleVisible { armFullViewPeek(); return }
+        guard prefs.expandOnHover, !fingersDown, !peekActionsHovered else { switcherOpenTask = nil; return }
         switcherOpenTask = after(prefs.openDelay) { [weak self] in
             guard let self else { return }
             self.switcherOpenTask = nil
-            guard self.pointerInside, self.switcherOpen, self.state == .compact else { return }
+            guard self.pointerInside, self.switcherOpen, self.state == .compact,
+                  !self.peekActionsHovered else { return }
             if self.primary?.id == .agent { self.selectedTab = .agents }
             self.expand()
+        }
+    }
+
+    /// With others running, hovering first shows the main activity in full
+    /// (its right wing back, the side tiles pushed along); resting there for
+    /// the Full View Duration then peeks at it.
+    private func armFullViewPeek() {
+        switcherOpenTask?.cancel()
+        guard !fingersDown, !peekActionsHovered else { switcherOpenTask = nil; return }
+        switcherOpenTask = after(prefs.fullViewDuration) { [weak self] in
+            guard let self else { return }
+            self.switcherOpenTask = nil
+            guard self.pointerInside, self.switcherOpen, self.state == .compact, !self.dismissing,
+                  !self.peekActionsHovered, let p = self.primary, self.canPeek(p) else { return }
+            // The others finished meanwhile: carry on as if it were alone.
+            guard self.bubbleVisible else { self.armSwitcherExpand(); return }
+            self.peek(p.id, duration: 2)
+            guard self.state == .peek else { return }
+            Haptics.tap()
+            if self.hoverPeekID(p) == nil, p.id != .drive {
+                self.armPeekExpand()
+            } else {
+                // Charging and device peeks are held, never opened, by hovering.
+                self.peekTask?.cancel()
+                self.peekTask = nil
+            }
+        }
+    }
+
+    /// Closes the switcher once the pointer has left the island. The short
+    /// grace absorbs a pointer skimming the edge, and it stays open while the
+    /// pointer is on a side tile: closing would pull the tile from under it.
+    private func closeSwitcherSoon() {
+        guard switcherOpen, !pointerInside else { return }
+        switcherCloseTask?.cancel()
+        switcherCloseTask = after(0.15) { [weak self] in
+            guard let self, !self.pointerInside, !self.bubbleHovered, !self.traceHovered else { return }
+            self.setSwitcher(false)
         }
     }
 
@@ -1933,8 +2147,8 @@ final class IslandController: ObservableObject {
                     self.cancelMorph()
                     withAnimation(Motion.wings) { self.shape = self.targetMetrics }
                 }
-                // Several activities: peek into the switcher first, and
-                // expand after a further second (armSwitcher).
+                // The switcher first; then, after a rest, the peek (several
+                // activities) or the open island (armSwitcher).
                 if self.state == .compact, self.canPeek(self.primary) {
                     self.armSwitcher()
                 } else if self.state == .peek,
@@ -1944,8 +2158,8 @@ final class IslandController: ObservableObject {
                     // on the drive one opens the Drives tab) instead of expanding.
                     self.peekTask?.cancel()
                     self.peekTask = nil
-                } else if self.state == .peek, self.peekFromBubble {
-                    // Peeked from a side tile: hold it; only a click opens.
+                } else if self.state == .peek, self.peekFromBubble || self.askingPeek != nil {
+                    // Asking something, or peeked from a side tile: hold it; only a click opens.
                     self.peekTask?.cancel()
                     self.peekTask = nil
                 } else if self.state == .peek, self.peekActionsHovered {
@@ -1983,12 +2197,7 @@ final class IslandController: ObservableObject {
             peekExpandTask = nil
             switcherOpenTask?.cancel()
             switcherOpenTask = nil
-            if switcherOpen {
-                switcherCloseTask?.cancel()
-                // Leaving closes the peek right away; the short grace only
-                // absorbs a pointer skimming the edge.
-                switcherCloseTask = after(0.15) { [weak self] in self?.setSwitcher(false) }
-            }
+            closeSwitcherSoon()
             if isHovering {
                 withAnimation(Motion.expand) { isHovering = false }
                 retargetPeekForDots()
@@ -2011,7 +2220,7 @@ final class IslandController: ObservableObject {
                 peekTask?.cancel()
                 peekTask = nil
                 collapseTask?.cancel()
-                collapseTask = after(peekFollowsPointer ? 0.25 : 0.6) { [weak self] in self?.endPeek() }
+                collapseTask = after(peekFollowsPointer ? 0.25 : askingPeek != nil ? 2 : 0.6) { [weak self] in self?.endPeek() }
             }
         }
     }
@@ -2081,6 +2290,7 @@ final class IslandController: ObservableObject {
             withAnimation(Motion.glassOut) { bodyGlass = false }
         }
         let old = state
+        if new != .peek { askingPeek = nil }
         if new != .compact {
             switcherOpenTask?.cancel()
             switcherOpenTask = nil

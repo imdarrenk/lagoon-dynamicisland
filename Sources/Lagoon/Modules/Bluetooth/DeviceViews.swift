@@ -28,9 +28,11 @@ struct DeviceRing: View {
     var body: some View {
         let line: CGFloat = 2.6
         ZStack {
-            Circle().stroke(.white.opacity(0.14), lineWidth: line)
+            // Drawn inside the frame, so nothing that clips to it (a
+            // scrolling list) cuts the ring's outer edge.
+            Circle().inset(by: line / 2).stroke(.white.opacity(0.14), lineWidth: line)
             if let level {
-                Circle()
+                Circle().inset(by: line / 2)
                     .trim(from: 0, to: shown)
                     .stroke(batteryColor(level), style: StrokeStyle(lineWidth: line, lineCap: .round))
                     .rotationEffect(.degrees(-90))

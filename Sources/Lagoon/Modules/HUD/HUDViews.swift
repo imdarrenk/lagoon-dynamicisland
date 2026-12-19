@@ -117,8 +117,10 @@ struct HUDPeekView: View {
         VStack(spacing: 0) {
             Color.clear.frame(height: layout.notch.height)
             HStack(spacing: 12) {
+                // Flush with the padding, as the bar's end is on the right,
+                // so both sides sit the same distance from the edge.
                 leading
-                    .frame(width: 40, height: 36)
+                    .frame(width: 28, height: 36, alignment: .leading)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(hud.target?.name ?? hud.kind.label)

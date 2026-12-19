@@ -156,16 +156,31 @@ private struct GeneralPane: View {
             }
 
             Section {
-                LabeledSlider(title: "Hover Delay", value: $prefs.hoverDelay, range: 0...0.5,
+                LabeledSlider(title: "Hover Delay",
+                              detail: "How long the pointer rests on the notch before the island responds.",
+                              value: $prefs.hoverDelay, range: 0...0.5,
                               format: { String(format: "%.2f s", $0) })
-                LabeledSlider(title: "Peek Delay", value: $prefs.peekDelay, range: 0.1...2,
+                LabeledSlider(title: "Peek Delay",
+                              detail: "How long the pointer rests on a charging or device alert, or on Claude Code by itself, before showing more.",
+                              value: $prefs.peekDelay, range: 0.1...2,
                               format: { String(format: "%.1f s", $0) })
-                Toggle("Expand on Hover", isOn: $prefs.expandOnHover)
+                LabeledSlider(title: "Full View Duration",
+                              detail: "With several activities running, how long the main one shows both sides before its details.",
+                              value: $prefs.fullViewDuration, range: 0.2...3,
+                              format: { String(format: "%.1f s", $0) })
+                Toggle(isOn: $prefs.expandOnHover) {
+                    Text("Expand on Hover")
+                    Text("When off, click the notch to open the island.")
+                }
                 if prefs.expandOnHover {
-                    LabeledSlider(title: "Open Delay", value: $prefs.openDelay, range: 0.3...2.5,
+                    LabeledSlider(title: "Open Delay",
+                                  detail: "How long the pointer rests on the island before it opens fully.",
+                                  value: $prefs.openDelay, range: 0.3...2.5,
                                   format: { String(format: "%.1f s", $0) })
                 }
-                LabeledSlider(title: "Collapse Delay", value: $prefs.collapseDelay, range: 0.1...1.5,
+                LabeledSlider(title: "Collapse Delay",
+                              detail: "How long the drop area stays after the pointer leaves it.",
+                              value: $prefs.collapseDelay, range: 0.1...1.5,
                               format: { String(format: "%.2f s", $0) })
                 Picker("Animation Speed", selection: $prefs.animationSpeed) {
                     Text("Relaxed").tag(0.8)
@@ -174,8 +189,6 @@ private struct GeneralPane: View {
                 }
             } header: {
                 Text("Behaviour")
-            } footer: {
-                Text("Hover Delay sets how long the pointer rests on the notch before the island responds. Peek Delay sets how long it rests on an activity before showing details. With Expand on Hover off, click the notch to open the island.")
             }
 
             Section {
@@ -312,6 +325,14 @@ private struct SpotifySection: View {
                         Button("Disconnect") { account.disconnect() }
                     }
                 }
+                if !account.canControlPlayback {
+                    LabeledContent {
+                        Button("Reconnect") { account.connect() }
+                    } label: {
+                        Text("Repeat One")
+                        Text("Connect again to let Lagoon set Repeat One in Spotify.")
+                    }
+                }
             } else {
                 SetupStep(1, "Open the Spotify Dashboard",
                           detail: "Log in with your Spotify account. Creating an app needs Premium.") {
@@ -358,9 +379,9 @@ private struct SpotifySection: View {
             Text("Spotify")
         } footer: {
             if account.isConnected {
-                Text("The Save button shows which songs are in your Liked Songs and saves them without bringing Spotify forward.")
+                Text("The Save button shows which songs are in your Liked Songs and saves them without bringing Spotify forward. Repeat One works with Spotify Premium.")
             } else {
-                Text("Connect Spotify to swap AirPlay for a Save button that adds songs to Liked Songs and shows which are already there. Spotify asks each person to use their own developer app, so it takes a few minutes to set up once. Lagoon keeps the sign-in in your Keychain and only asks for access to your library.")
+                Text("Connect Spotify to swap AirPlay for a Save button that adds songs to Liked Songs and shows which are already there. Spotify asks each person to use their own developer app, so it takes a few minutes to set up once. Lagoon keeps the sign-in in a private file on this Mac and only asks for access to your library and playback.")
             }
         }
     }
@@ -415,7 +436,7 @@ private struct ShelfPane: View {
             Section {
                 Toggle("Drop Files on the Notch", isOn: $prefs.shelfDropEnabled)
             } footer: {
-                Text("Drag files to the notch to AirDrop them, share them or add them to your Shelf.")
+                Text("Drag files to the notch to AirDrop them, share them or add them to your Shelf. The Shelf keeps its own copies, so you can eject the disk they came from.")
             }
 
             Section {
@@ -882,6 +903,8 @@ private struct StatusDot: View {
 
 private struct LabeledSlider: View {
     let title: String
+    /// What it does, under the title.
+    var detail: String? = nil
     @Binding var value: Double
     let range: ClosedRange<Double>
     let format: (Double) -> String
@@ -889,7 +912,7 @@ private struct LabeledSlider: View {
     var onEditing: ((Bool) -> Void)? = nil
 
     var body: some View {
-        LabeledContent(title) {
+        LabeledContent {
             HStack(spacing: 10) {
                 Slider(value: $value, in: range, onEditingChanged: { onEditing?($0) }).frame(width: 180)
                 Text(format(value))
@@ -897,6 +920,9 @@ private struct LabeledSlider: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 48, alignment: .trailing)
             }
+        } label: {
+            Text(title)
+            if let detail { Text(detail) }
         }
     }
 }

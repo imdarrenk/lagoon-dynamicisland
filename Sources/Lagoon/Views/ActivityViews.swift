@@ -23,7 +23,7 @@ struct ActivityCompactView: View {
         case .drive:
             DriveCompactView(service: modules.drives, layout: layout)
         case .calendar:
-            CalendarCompactView(service: modules.calendar, layout: layout)
+            CalendarCompactView(service: modules.calendar, controller: controller, layout: layout)
         case .download:
             DownloadCompactView(service: modules.downloads, layout: layout)
         case .agent:
@@ -55,6 +55,7 @@ struct WingsView<Leading: View, Trailing: View>: View {
     var wide = false
     @ViewBuilder var leading: Leading
     @ViewBuilder var trailing: Trailing
+    @Environment(\.islandTrimmed) private var trimmed
 
     init(layout: IslandLayout, wide: Bool = false,
          @ViewBuilder leading: () -> Leading, @ViewBuilder trailing: () -> Trailing) {
@@ -70,7 +71,11 @@ struct WingsView<Leading: View, Trailing: View>: View {
         // Lifted like Now Playing's art: the bezel above the island makes
         // dead-centre content read low, so this evens out the bottom margin.
         HStack(spacing: 0) {
-            leading.frame(width: w, height: h).offset(y: -layout.compactContentLift)
+            // Trimmed beside the bubble, the island keeps only the usual
+            // wing on the left, so the content fits that, next to the notch.
+            leading.frame(width: trimmed ? layout.wingWidth : w, height: h)
+                .frame(width: w, alignment: .trailing)
+                .offset(y: -layout.compactContentLift)
             Color.clear.frame(width: layout.notch.width, height: h)
             trailing.frame(width: w, height: h).offset(y: -layout.compactContentLift)
         }
@@ -105,7 +110,7 @@ struct ActivityPeekView: View {
         case .hud:
             HUDPeekView(hud: modules.hud, bluetooth: modules.bluetooth, layout: layout)
         case .shelf:
-            ShelfPeekView(store: modules.shelf, layout: layout)
+            ShelfPeekView(store: modules.shelf, prompt: modules.shelfPrompt, controller: controller, layout: layout)
         case .demoAlert, .batteryWing, .unlock, .privacy:
             Color.clear
         }

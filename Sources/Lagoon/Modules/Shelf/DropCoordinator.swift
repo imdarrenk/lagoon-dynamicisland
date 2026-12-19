@@ -118,6 +118,8 @@ final class DropCoordinator: ObservableObject {
     @Published private(set) var shareServices: [NSSharingService] = []
     /// What was dropped, e.g. "3 items" (for the saved / share prompts).
     @Published private(set) var summary = ""
+    /// Files are still being copied onto the Shelf (only once it takes a moment).
+    @Published private(set) var copying = false
 
     /// A drag that started from our own Shelf; never turns into a drop target.
     private(set) var internalDrag = false
@@ -141,6 +143,17 @@ final class DropCoordinator: ObservableObject {
             .removeDuplicates()
             .sink { [weak self] state in
                 MainActor.assumeIsolated { self?.stateChanged(state) }
+            }
+            .store(in: &cancellables)
+        store.$items
+            .map { $0.contains { $0.copyState == .copying } }
+            .removeDuplicates()
+            .debounce(for: .seconds(0.25), scheduler: RunLoop.main)
+            .sink { [weak self] on in
+                MainActor.assumeIsolated {
+                    guard let self, self.copying != on else { return }
+                    withAnimation(Motion.small) { self.copying = on }
+                }
             }
             .store(in: &cancellables)
     }

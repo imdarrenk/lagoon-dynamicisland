@@ -12,10 +12,11 @@ struct IslandRootView: View {
     private var showsTabBar: Bool { controller.state == .expanded && !controller.showsLockPanel && !controller.tuning }
 
     var body: some View {
-        let shape = NotchShape(controller.shape, floor: controller.layout.notch)
+        let shape = NotchShape(controller.trimmed(controller.shape), floor: controller.layout.notch)
         let layout = controller.layout
         let expanded = controller.state >= .drop
         let breathe = controller.breatheScale
+        let shift = controller.islandShift()
 
         ZStack(alignment: .top) {
             ZStack(alignment: .top) {
@@ -35,6 +36,9 @@ struct IslandRootView: View {
                     FlyingVisualiser(service: modules.nowPlaying, controller: controller)
                 }
                 // Dragged up towards the notch: the content goes with it.
+                // Trimmed beside the bubble: the content stays where it was,
+                // and the shorter outline cuts off the right wing.
+                .offset(x: -shift)
                 .opacity(1 - controller.tuckProgress)
                 .blur(radius: controller.tuckProgress * 4)
                 .mask(shape.fill(Color.black))
@@ -54,7 +58,8 @@ struct IslandRootView: View {
             // Tab pull: the far side reaches after the fingers, the near
             // side stays put.
             .scaleEffect(x: 1 + abs(controller.tabPull) / max(controller.shape.width, 1), y: 1, anchor: .top)
-            .offset(x: controller.tabPull / 2)
+            .offset(x: controller.tabPull / 2 + shift)
+            .animation(Motion.wings, value: shift)
 
             // No wings and no tab bar (drop target, lock panel): the HUD
             // floats just below. With the tab bar, the bar itself shows it.
@@ -115,6 +120,7 @@ struct IslandRootView: View {
         .frame(width: layout.canvasSize.width, height: layout.canvasSize.height, alignment: .top)
         .environment(\.colorScheme, .dark)
         .environment(\.islandHovering, controller.isHovering)
+        .environment(\.islandTrimmed, controller.trimsWing)
         .environment(\.glassReady, controller.surfaceGlass)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Lagoon")
@@ -197,16 +203,17 @@ struct IslandRootView: View {
                     // Hovered into the island: tiles slide along the menu
                     // bar to and from the notch instead of popping.
                     .transition(controller.bubbleSliding
-                                ? .offset(x: -(controller.shape.outerWidth / 2 + 6 + width / 2))
+                                ? .offset(x: -(controller.shape.outerWidth / 2 - controller.islandTrim() + 6 + width / 2))
                                     .combined(with: .scale(scale: 0.5))
                                     .combined(with: .opacity)
                                 : .droplet(size: width))
             }
         }
         .frame(width: width, height: size)
-        .offset(x: controller.shape.outerWidth / 2 + 6 + width / 2,
-                y: (layout.notch.height - size) / 2)
+        .offset(x: controller.shape.outerWidth / 2 - controller.islandTrim() + 6 + width / 2,
+                y: layout.sideTop(size))
         .animation(Motion.wings, value: controller.bubbleVisible)
+        .animation(Motion.wings, value: controller.islandShift())
         .animation(Motion.expand, value: controller.secondary?.id)
     }
 }

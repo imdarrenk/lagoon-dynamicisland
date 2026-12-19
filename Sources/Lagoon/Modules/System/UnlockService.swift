@@ -86,8 +86,13 @@ final class UnlockService: ObservableObject {
         style.play(locking: locking)
     }
 
-    /// Played by the padlock view on the frame it springs open.
-    func playUnlockSound() { playSound(locking: false) }
+    /// Played by the padlock view on the frame it springs open: the sound,
+    /// and a trackpad tap on each of its clicks.
+    func playUnlockSound() {
+        let style = LockSound(rawValue: prefs.unlockSoundStyle) ?? .padlock
+        Haptics.pattern(style.clicks(locking: false))
+        playSound(locking: false)
+    }
 
     @discardableResult
     func show() -> Bool {
@@ -126,7 +131,6 @@ struct UnlockCompactView: View {
             guard !service.locked else { return }
             try? await Task.sleep(for: .seconds(0.35))
             withAnimation(Padlock.spring) { open.wrappedValue = true }
-            Haptics.tap()
             service.playUnlockSound()
         }
         .accessibilityElement(children: .ignore)

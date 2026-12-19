@@ -82,6 +82,9 @@ final class Preferences: ObservableObject {
     @Published var openDelay: Double { didSet { defaults.set(openDelay, forKey: Keys.openDelay) } }
     /// Seconds resting on an activity's wings before it grows into its peek.
     @Published var peekDelay: Double { didSet { defaults.set(peekDelay, forKey: Keys.peekDelay) } }
+    /// With several activities, seconds the hovered one shows in full (its
+    /// right side back) before it grows into its peek.
+    @Published var fullViewDuration: Double { didSet { defaults.set(fullViewDuration, forKey: Keys.fullViewDuration) } }
     /// Mirror tab size, as a scale of the standard size.
     @Published var mirrorSize: Double { didSet { defaults.set(mirrorSize, forKey: Keys.mirrorSize) } }
     /// Points the island reaches below the notch (0 = flush with it).
@@ -133,6 +136,7 @@ final class Preferences: ObservableObject {
         static let deviceLowBatteryLevel = "deviceLowBatteryLevel"
         static let openDelay = "openDelay"
         static let peekDelay = "peekDelay"
+        static let fullViewDuration = "fullViewDuration"
         static let mirrorSize = "mirrorSize"
         static let islandHeight = "islandHeight"
         static let meetingLeadMinutes = "meetingLeadMinutes"
@@ -169,6 +173,7 @@ final class Preferences: ObservableObject {
             Keys.deviceLowBatteryLevel: 20,
             Keys.openDelay: 1.0,
             Keys.peekDelay: 0.6,
+            Keys.fullViewDuration: 1.0,
             Keys.mirrorSize: 1.0,
             Keys.islandHeight: 0.0,
             Keys.meetingLeadMinutes: 10,
@@ -218,6 +223,7 @@ final class Preferences: ObservableObject {
         deviceLowBatteryLevel = min(50, max(5, defaults.integer(forKey: Keys.deviceLowBatteryLevel)))
         openDelay = min(3, max(0.2, defaults.double(forKey: Keys.openDelay)))
         peekDelay = min(2, max(0.1, defaults.double(forKey: Keys.peekDelay)))
+        fullViewDuration = min(3, max(0.2, defaults.double(forKey: Keys.fullViewDuration)))
         mirrorSize = min(1.3, max(0.7, defaults.double(forKey: Keys.mirrorSize)))
         // Island Height used to measure from 1 pt below the notch; it now
         // measures from the notch itself, so a saved value shifts by 1.

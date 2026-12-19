@@ -18,6 +18,16 @@ enum LockSound: String, CaseIterable, Identifiable {
         sound(locking: locking)?.play(volume: volume)
     }
 
+    /// When the sound's clicks land, for a trackpad tap on each.
+    func clicks(locking: Bool) -> [TimeInterval] {
+        switch self {
+        // Measured from unlock.aif: a soft click, then the shackle 0.11 s on.
+        case .padlock: locking ? [0] : [0, 0.11]
+        // As rendered below (a tap closer than ~40 ms blurs into one).
+        case .latch: locking ? [0] : [0, 0.04]
+        }
+    }
+
     @MainActor private func sound(locking: Bool) -> UISound? {
         let key = "\(rawValue).\(locking)"
         if let s = Self.cache[key] { return s }

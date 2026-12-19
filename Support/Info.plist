@@ -40,6 +40,8 @@
 	<string>Lagoon shows your camera in the Mirror tab so you can check how you look. Video stays on your Mac and is never recorded.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
 	<string>Lagoon shows the progress of downloads saved to your Downloads folder.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Lagoon copies files you add to the Shelf, so you can eject the disk they came from.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>

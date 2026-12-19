@@ -129,8 +129,7 @@ struct ShelfView: View {
                 circleButton("square.and.arrow.up", help: picked > 0 ? "Share" : "Select Items to Share") {
                     guard let view = shareAnchor.view else { return }
                     let chosen = items.filter { ui.selection.contains($0.id) }
-                    ShelfSharer.shared.share(chosen.flatMap { store.shareItems(for: $0) },
-                                             from: view, controller: controller)
+                    ShelfShare(chosen, store: store, controller: controller)?.show(from: view)
                 }
                 .background(ViewAnchor(box: shareAnchor))
                 .opacity(picked == 0 ? 0.35 : 1)
@@ -266,8 +265,9 @@ private struct ShelfCard: View {
         )
         .animation(Motion.small, value: copied)
         .animation(Motion.small, value: selected)
-        .help(item.title)
-        .task(id: item.id) { detail.wrappedValue = await ShelfDetail.text(for: item, store: store) }
+        .help(item.copyState == .failed
+              ? "\(item.title)\nCouldn’t be copied, so it still needs the disk it’s on." : item.title)
+        .task(id: item.loadKey) { detail.wrappedValue = await ShelfDetail.text(for: item, store: store) }
     }
 
     @ViewBuilder
@@ -295,6 +295,11 @@ private struct ShelfCard: View {
 /// "235 KB · 2560×1440" under a card.
 private enum ShelfDetail {
     @MainActor static func text(for item: ShelfItem, store: ShelfStore) async -> String {
+        switch item.copyState {
+        case .copying: return "Copying…"
+        case .failed: return "Not copied"
+        case nil: break
+        }
         switch item.content {
         case .files(let refs):
             if refs.count > 1 { return "\(refs.count) items" }
@@ -342,7 +347,7 @@ private struct ShelfThumbnail: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .task(id: item.id) { await load() }
+            .task(id: item.loadKey) { await load() }
     }
 
     @ViewBuilder
@@ -401,7 +406,13 @@ private struct ShelfThumbnail: View {
         let pts = ShelfCard.width
         switch item.content {
         case .files(let refs):
-            if let first = refs.first { image.wrappedValue = await cache.file(first.url, points: pts) }
+            guard let first = refs.first else { return }
+            if item.copyState == .copying {
+                // A preview would read the same disk the copy is reading.
+                image.wrappedValue = NSWorkspace.shared.icon(forFile: first.url.path)
+            } else {
+                image.wrappedValue = await cache.file(first.url, points: pts)
+            }
         case .image(let blob, _, _):
             image.wrappedValue = await cache.image(store.blobURL(blob), points: pts)
         case .link(let s):

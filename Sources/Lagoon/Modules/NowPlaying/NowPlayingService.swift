@@ -32,6 +32,11 @@ final class NowPlayingService: ObservableObject {
     /// Shuffle and repeat as Spotify or Music reported them by script; these
     /// win over whatever MediaRemote says.
     private var scriptedModes: (bundleID: String, modes: PlayerModes.Modes)?
+    /// Bumped on every tap of shuffle or repeat. Spotify takes a moment to
+    /// apply a change and reads back the old value meanwhile, so a read
+    /// that started before the latest tap is dropped.
+    private var modesEpoch = 0
+    private var modesConfirm: Task<Void, Never>?
 
     private weak var controller: IslandController?
     private let prefs = Preferences.shared
@@ -111,10 +116,8 @@ final class NowPlayingService: ObservableObject {
         let mode: ShuffleMode = on ? .off : .songs
         if let s = snapshot, PlayerModes.handles(s.bundleID) {
             let id = s.bundleID
-            setModes(PlayerModes.Modes(shuffle: mode, repeatMode: s.repeatMode ?? .off), for: id)
-            Task { [weak self] in
+            changeModes(PlayerModes.Modes(shuffle: mode, repeatMode: s.repeatMode ?? .off), for: id) {
                 await PlayerModes.setShuffle(mode.isOn, in: id)
-                self?.refreshModes()
             }
         } else {
             send(.setShuffle(mode))
@@ -126,10 +129,8 @@ final class NowPlayingService: ObservableObject {
         if let s = snapshot, PlayerModes.handles(s.bundleID) {
             let id = s.bundleID
             let mode = PlayerModes.nextRepeat(after: s.repeatMode ?? .off, for: id)
-            setModes(PlayerModes.Modes(shuffle: s.shuffle ?? .off, repeatMode: mode), for: id)
-            Task { [weak self] in
+            changeModes(PlayerModes.Modes(shuffle: s.shuffle ?? .off, repeatMode: mode), for: id) {
                 await PlayerModes.setRepeat(mode, in: id)
-                self?.refreshModes()
             }
         } else {
             let mode = (snapshot?.repeatMode ?? .off).next
@@ -142,9 +143,25 @@ final class NowPlayingService: ObservableObject {
     /// doesn't pass on reliably.
     func refreshModes() {
         guard let id = snapshot?.bundleID, PlayerModes.handles(id) else { return }
+        let epoch = modesEpoch
         Task { [weak self] in
-            guard let modes = await PlayerModes.read(id) else { return }
-            self?.setModes(modes, for: id)
+            guard let modes = await PlayerModes.read(id), let self, self.modesEpoch == epoch else { return }
+            self.setModes(modes, for: id)
+        }
+    }
+
+    /// Shows the change straight away, sends it, and only checks back with
+    /// the player once it has had time to take it.
+    private func changeModes(_ modes: PlayerModes.Modes, for id: String, send: @escaping () async -> Void) {
+        modesEpoch += 1
+        let epoch = modesEpoch
+        setModes(modes, for: id)
+        modesConfirm?.cancel()
+        modesConfirm = Task { [weak self] in
+            await send()
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled, let self, self.modesEpoch == epoch else { return }
+            self.refreshModes()
         }
     }
 

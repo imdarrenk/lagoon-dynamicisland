@@ -1,23 +1,70 @@
 import AppKit
 
-/// A file kept on the Shelf. Holds a bookmark so it follows the file if it is
-/// moved or renamed after being held. Files are referenced, never copied.
+/// A file kept on the Shelf. Held files are copied into Lagoon's own folder,
+/// so the disk they came from can be ejected; files in the clipboard history
+/// are only referenced. The bookmark follows the original if it is moved.
 struct FileRef: Codable, Hashable {
+    enum CopyState: String, Codable { case copying, failed }
+
+    /// Where the original was; also gives the name.
     var path: String
     var bookmark: Data?
+    /// The Shelf's own copy, relative to `storeDir` ("<UUID>/<name>").
+    var stored: String?
+    /// nil once the copy is complete (or when none is wanted).
+    var copy: CopyState?
+    /// Tells apart files with the same path on different cards.
+    var stamp: String?
+
+    static let storeDir = FileManager.default
+        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Lagoon/Shelf/files", isDirectory: true)
 
     init(url: URL) {
         path = url.path
         bookmark = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
     }
 
+    /// A file to be copied onto the Shelf.
+    init(copying url: URL) {
+        self.init(url: url)
+        stored = UUID().uuidString + "/" + url.lastPathComponent
+        copy = .copying
+        let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey,
+                                                  .volumeUUIDStringKey])
+        if v?.isDirectory == false, let size = v?.fileSize, let date = v?.contentModificationDate {
+            stamp = "\(v?.volumeUUIDString ?? "")-\(size)-\(date.timeIntervalSince1970)"
+        } else {
+            // A folder can change inside without showing it: never the same.
+            stamp = UUID().uuidString
+        }
+    }
+
+    /// The folder in `storeDir` holding this file's copy, once there is one.
+    var storedFolder: String? {
+        stored.map { String($0.prefix { $0 != "/" }) }
+    }
+
+    /// The Shelf's copy once complete, otherwise the original.
     var url: URL {
+        if copy == nil, let stored { return Self.storeDir.appendingPathComponent(stored) }
+        return originalURL
+    }
+
+    var originalURL: URL {
         if let bookmark {
             var stale = false
             if let u = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
                                 relativeTo: nil, bookmarkDataIsStale: &stale) { return u }
         }
         return URL(fileURLWithPath: path)
+    }
+
+    /// For opening and showing in Finder: the original while it's there, so
+    /// edits land in it rather than in the Shelf's copy.
+    var workingURL: URL {
+        let o = originalURL
+        return FileManager.default.fileExists(atPath: o.path) ? o : url
     }
 
     var name: String { (path as NSString).lastPathComponent }
@@ -77,7 +124,7 @@ extension ShelfItem {
         case .text(let s), .richText(let s, _): "t:" + s
         case .link(let s): "l:" + s
         case .image(let b, _, _): "i:" + b
-        case .files(let f): "f:" + f.map(\.path).joined(separator: "\n")
+        case .files(let f): "f:" + f.map { $0.path + ($0.stamp.map { "|" + $0 } ?? "") }.joined(separator: "\n")
         case .color(let hex): "c:" + hex
         }
     }
@@ -89,6 +136,21 @@ extension ShelfItem {
         default: []
         }
     }
+
+    /// Folders in the Shelf's file store that belong to this item.
+    var storedFolders: [String] {
+        if case .files(let f) = content { return f.compactMap(\.storedFolder) }
+        return []
+    }
+
+    var copyState: FileRef.CopyState? {
+        guard case .files(let f) = content else { return nil }
+        if f.contains(where: { $0.copy == .copying }) { return .copying }
+        return f.contains { $0.copy == .failed } ? .failed : nil
+    }
+
+    /// Changes when a card's thumbnail and details need loading again.
+    var loadKey: String { "\(id)-\(copyState?.rawValue ?? "")" }
 
     var isFileLike: Bool {
         switch content {

@@ -143,6 +143,55 @@ struct DeviceTabView: View {
     @ObservedObject var bluetooth: BluetoothService
 
     var body: some View {
+        Group {
+            if bluetooth.connected.isEmpty {
+                lastEvent
+            } else {
+                list
+            }
+        }
+        .task {
+            // Levels move while the tab is open: re-read them now and then.
+            while !Task.isCancelled {
+                bluetooth.refreshConnected()
+                try? await Task.sleep(nanoseconds: 20 * 1_000_000_000)
+            }
+        }
+    }
+
+    /// Every connected accessory with its battery.
+    private var list: some View {
+        let devices = bluetooth.connected
+        return VStack(alignment: .leading, spacing: 14) {
+            ScrollView(.vertical) {
+                VStack(spacing: 8) {
+                    ForEach(devices, id: \.address) { d in
+                        DeviceListRow(device: d)
+                            .transition(.opacity.combined(with: .offset(y: -6)))
+                    }
+                }
+            }
+            .scrollIndicators(.never)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: CGFloat(min(devices.count, 3)) * 40 + CGFloat(min(devices.count, 3) - 1) * 8)
+            HStack(spacing: 8) {
+                PillButton(title: "Bluetooth Settings…", symbol: "gearshape") {
+                    openSettings("com.apple.BluetoothSettings")
+                }
+                Spacer(minLength: 0)
+                Text(devices.count == 1 ? "1 device connected" : "\(devices.count) devices connected")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.45))
+                    .contentTransition(.numericText())
+            }
+        }
+        .animation(Motion.small, value: devices.map(\.address))
+    }
+
+    /// Nothing linked now: the device that just came or went, to connect
+    /// again.
+    @ViewBuilder
+    private var lastEvent: some View {
         let linked = bluetooth.event.isLinked
         VStack(alignment: .leading, spacing: 14) {
             if let d = bluetooth.device {
@@ -176,6 +225,41 @@ struct DeviceTabView: View {
         case .disconnected: "Disconnected"
         case .lowBattery: "Low Battery"
         }
+    }
+}
+
+/// One connected accessory: its art in a ring filled to the battery, the
+/// name, and each cell's level.
+private struct DeviceListRow: View {
+    let device: BluetoothDeviceInfo
+
+    var body: some View {
+        let d = device
+        HStack(spacing: 12) {
+            DeviceRing(art: d.art, level: d.battery.headline, size: 36)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(d.name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text(d.battery.isEmpty ? "Connected" : summary(d.battery))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            BatteryLevels(battery: d.battery)
+                .fixedSize()
+                .layoutPriority(1)
+        }
+        .frame(height: 40)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func summary(_ b: DeviceBattery) -> String {
+        guard let low = b.headline else { return "Connected" }
+        return low <= 20 ? "Low Battery" : "Connected"
     }
 }
 

@@ -43,6 +43,10 @@ final class BluetoothService: NSObject, ObservableObject, CBCentralManagerDelega
     @Published private(set) var device: BluetoothDeviceInfo?
     @Published private(set) var event: DeviceEvent = .connected
     @Published private(set) var eventSerial = 0
+    /// Every accessory linked right now, for the Devices tab.
+    @Published private(set) var connected: [BluetoothDeviceInfo] = [] {
+        didSet { controller.setDeviceRows(connected.count) }
+    }
 
     private let controller: IslandController
     private let prefs = Preferences.shared
@@ -114,6 +118,7 @@ final class BluetoothService: NSObject, ObservableObject, CBCentralManagerDelega
         }
         islandLog.info("bluetooth: listening for connections")
         watchBatteries()
+        refreshConnected()
     }
 
     func stop() {
@@ -123,6 +128,7 @@ final class BluetoothService: NSObject, ObservableObject, CBCentralManagerDelega
         disconnectNotes.removeAll()
         batteryTasks.forEach { $0.cancel() }
         batteryTasks.removeAll()
+        connected = []
         lowBatteryTask?.cancel()
         lowBatteryTask = nil
         if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
@@ -164,7 +170,9 @@ final class BluetoothService: NSObject, ObservableObject, CBCentralManagerDelega
                 disconnectNotes[address] = device.register(forDisconnectNotification: self,
                                                            selector: #selector(deviceDisconnected(_:device:)))
             }
-            guard Self.isAccessory(device), shouldAnnounce(address) else { return }
+            guard Self.isAccessory(device) else { return }
+            refreshConnected(settling: true)
+            guard shouldAnnounce(address) else { return }
             var info = BluetoothDeviceInfo(address: address, name: device.name ?? "Bluetooth Device",
                                            art: DeviceCatalog.art(for: device))
             info.battery = Self.battery(for: device)
@@ -192,6 +200,9 @@ final class BluetoothService: NSObject, ObservableObject, CBCentralManagerDelega
         do {
             guard let address = device.addressString else { return }
             disconnectNotes.removeValue(forKey: address)?.unregister()
+            if connected.contains(where: { $0.address == address }) {
+                withAnimation(Motion.small) { connected.removeAll { $0.address == address } }
+            }
             guard Self.isAccessory(device), shouldAnnounce(address) else { return }
             var info = BluetoothDeviceInfo(address: address, name: device.name ?? "Bluetooth Device",
                                            art: DeviceCatalog.art(for: device))
@@ -292,7 +303,34 @@ final class BluetoothService: NSObject, ObservableObject, CBCentralManagerDelega
         }
     }
 
+    /// Re-reads which accessories are linked and their batteries. Right
+    /// after a connection, again as the levels arrive.
+    func refreshConnected(settling: Bool = false) {
+        guard prefs.bluetoothEnabled,
+              let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] else {
+            if !connected.isEmpty { connected = [] }
+            return
+        }
+        let now: [BluetoothDeviceInfo] = paired.compactMap { d in
+            guard d.isConnected(), Self.isAccessory(d), let address = d.addressString else { return nil }
+            var info = BluetoothDeviceInfo(address: address, name: d.name ?? "Bluetooth Device",
+                                           art: DeviceCatalog.art(for: d))
+            info.battery = Self.battery(for: d)
+            return info
+        }
+        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        if now != connected { withAnimation(Motion.small) { connected = now } }
+        guard settling else { return }
+        for delay in [1.5, 4.0, 8.0] {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1e9))
+                self?.refreshConnected()
+            }
+        }
+    }
+
     private func checkBatteries() {
+        refreshConnected()
         guard prefs.bluetoothEnabled,
               let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] else { return }
         for d in paired where d.isConnected() {

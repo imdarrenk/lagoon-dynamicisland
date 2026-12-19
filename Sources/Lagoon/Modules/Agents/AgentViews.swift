@@ -680,6 +680,10 @@ struct AgentTabView: View {
                 empty
             }
         }
+        // Measured at its natural height, not squeezed into the island as
+        // it is now: otherwise the island fits what was squeezed and the
+        // rest spills over its edge.
+        .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
             onContentHeight(service.focus == nil && service.recent.isEmpty ? 0 : h)
         }
