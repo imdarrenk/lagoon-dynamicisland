@@ -57,6 +57,19 @@ final class Preferences: ObservableObject {
     @Published var downloadsEnabled: Bool { didSet { defaults.set(downloadsEnabled, forKey: Keys.downloadsEnabled) } }
     /// Coding agent (Claude Code) status in the island.
     @Published var agentsEnabled: Bool { didSet { defaults.set(agentsEnabled, forKey: Keys.agentsEnabled) } }
+    /// Claude Code steps out of the island while the Claude app is in front.
+    @Published var agentsHideInClaude: Bool { didSet { defaults.set(agentsHideInClaude, forKey: Keys.agentsHideInClaude) } }
+    /// The Teleprompter tab.
+    @Published var teleprompterEnabled: Bool { didSet { defaults.set(teleprompterEnabled, forKey: Keys.teleprompterEnabled) } }
+    /// The script the teleprompter reads.
+    @Published var teleprompterScript: String { didSet { defaults.set(teleprompterScript, forKey: Keys.teleprompterScript) } }
+    /// Reading speed, in words per minute.
+    @Published var teleprompterSpeed: Double { didSet { defaults.set(teleprompterSpeed, forKey: Keys.teleprompterSpeed) } }
+    static let teleprompterSpeeds: ClosedRange<Double> = 60...260
+    /// Point size of the script.
+    @Published var teleprompterTextSize: Double { didSet { defaults.set(teleprompterTextSize, forKey: Keys.teleprompterTextSize) } }
+    /// Count down 3, 2, 1 before starting from the top.
+    @Published var teleprompterCountdown: Bool { didSet { defaults.set(teleprompterCountdown, forKey: Keys.teleprompterCountdown) } }
     /// Stay awake with the lid shut while Claude Code works, and chime on close.
     @Published var lidKeepAwake: Bool { didSet { defaults.set(lidKeepAwake, forKey: Keys.lidKeepAwake) } }
     /// Which `LidChime` plays when the lid closes.
@@ -110,6 +123,12 @@ final class Preferences: ObservableObject {
         static let calendarHeadsUp = "calendarHeadsUp"
         static let downloadsEnabled = "downloadsEnabled"
         static let agentsEnabled = "agentsEnabled"
+        static let teleprompterEnabled = "teleprompterEnabled"
+        static let agentsHideInClaude = "agentsHideInClaude"
+        static let teleprompterScript = "teleprompterScript"
+        static let teleprompterSpeed = "teleprompterSpeed"
+        static let teleprompterTextSize = "teleprompterTextSize"
+        static let teleprompterCountdown = "teleprompterCountdown"
         static let lidKeepAwake = "lidKeepAwake"
         static let lidChime = "lidChime"
         static let clipboardHotKey = "clipboardHotKey"
@@ -156,6 +175,12 @@ final class Preferences: ObservableObject {
             Keys.calendarHeadsUp: true,
             Keys.downloadsEnabled: true,
             Keys.agentsEnabled: true,
+            Keys.teleprompterEnabled: true,
+            Keys.agentsHideInClaude: true,
+            Keys.teleprompterScript: "",
+            Keys.teleprompterSpeed: 140.0,
+            Keys.teleprompterTextSize: 22.0,
+            Keys.teleprompterCountdown: true,
             Keys.lidKeepAwake: true,
             Keys.lidChime: "sonar",
             Keys.clipboardHotKey: Shortcut.clipboardDefault.stored,
@@ -199,6 +224,13 @@ final class Preferences: ObservableObject {
         calendarHeadsUp = defaults.bool(forKey: Keys.calendarHeadsUp)
         downloadsEnabled = defaults.bool(forKey: Keys.downloadsEnabled)
         agentsEnabled = defaults.bool(forKey: Keys.agentsEnabled)
+        teleprompterEnabled = defaults.bool(forKey: Keys.teleprompterEnabled)
+        agentsHideInClaude = defaults.bool(forKey: Keys.agentsHideInClaude)
+        teleprompterScript = defaults.string(forKey: Keys.teleprompterScript) ?? ""
+        teleprompterSpeed = min(Self.teleprompterSpeeds.upperBound,
+                                max(Self.teleprompterSpeeds.lowerBound, defaults.double(forKey: Keys.teleprompterSpeed)))
+        teleprompterTextSize = min(36, max(16, defaults.double(forKey: Keys.teleprompterTextSize)))
+        teleprompterCountdown = defaults.bool(forKey: Keys.teleprompterCountdown)
         lidKeepAwake = defaults.bool(forKey: Keys.lidKeepAwake)
         lidChime = defaults.string(forKey: Keys.lidChime) ?? "sonar"
         clipboardHotKey = defaults.string(forKey: Keys.clipboardHotKey) ?? Shortcut.clipboardDefault.stored

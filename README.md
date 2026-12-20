@@ -54,6 +54,7 @@ Lagoon lives in the notch and in the menu bar.
 - **Calendar:** today's events and a month view. Lagoon gives you a heads-up 10 minutes before a meeting.
 - **Mirror:** a quick camera check before a call.
 - **Claude Code:** see when your Claude Code sessions are working or waiting, and an estimate of your plan usage.
+- **Teleprompter:** read a script that scrolls just under the camera, at the speed you choose. The island stays open while it plays.
 - **Live tabs** such as Battery, Bluetooth, Downloads and Drives appear while they're relevant: charging, AirPods connecting, a download in progress, or a drive plugged in.
 
 **Clipboard history.** Press **⌃⌘V** anywhere to see what you've copied recently, then click an item to copy it again. You can change the shortcut in Settings.

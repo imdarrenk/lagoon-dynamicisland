@@ -22,7 +22,7 @@ enum IslandTab: String, CaseIterable, Identifiable {
     /// (Drives only while a drive is connected, Devices while an accessory
     /// is), Devices right beside Mirror.
     case battery, download, drives, device
-    case mirror, nowPlaying, shelf, calendar, agents
+    case mirror, nowPlaying, shelf, calendar, agents, prompter
     var id: String { rawValue }
 
     var symbol: String {
@@ -36,6 +36,7 @@ enum IslandTab: String, CaseIterable, Identifiable {
         case .battery: "battery.75percent"
         case .device: "headphones"
         case .download: "arrow.down.circle"
+        case .prompter: "text.alignleft"
         }
     }
 
@@ -50,6 +51,7 @@ enum IslandTab: String, CaseIterable, Identifiable {
         case .battery: "Battery"
         case .device: "Devices"
         case .download: "Downloads"
+        case .prompter: "Teleprompter"
         }
     }
 }
@@ -173,6 +175,14 @@ struct IslandLayout: Equatable {
         return m
     }
 
+    /// Expanded on the Teleprompter tab: Calendar's width, a little taller
+    /// so a few lines of the script show at once.
+    var expandedPrompter: IslandMetrics {
+        var m = expandedCalendar
+        m.height += 28
+        return m
+    }
+
     /// Expanded on the Mirror tab: a broad window of camera, taller than
     /// the other tabs, with the notch sitting in its top edge.
     var expandedMirror: IslandMetrics { mirror(scale: mirrorScale) }
@@ -288,6 +298,7 @@ struct IslandLayout: Equatable {
         IslandTab.allCases.filter {
             switch $0 {
             case .drives: showDrives
+            case .prompter: showPrompter
             case .device: showDevices || liveTabs.contains($0)
             case .battery, .download: liveTabs.contains($0)
             default: true
@@ -297,6 +308,7 @@ struct IslandLayout: Equatable {
     /// Battery / device / download tabs, picked as the island opens.
     var liveTabs: Set<IslandTab> = []
     var showDrives = false
+    var showPrompter = true
     /// Connected accessories (headphones, keyboards…): the Devices tab
     /// stays while there are any, one row each.
     var showDevices: Bool { deviceRows > 0 }
@@ -400,6 +412,8 @@ enum HoldReason: Hashable {
     case search
     /// A drag is in progress over the drop target.
     case drop
+    /// The teleprompter is presenting: it stays open to be read.
+    case prompter
 }
 
 @MainActor
@@ -526,6 +540,19 @@ final class IslandController: ObservableObject {
         }
     }
     var hasMinimized: Bool { !minimized.isEmpty }
+    /// Out of sight while their own app is in front (Claude Code while the
+    /// Claude app is): no wings, no peeks, back as soon as you switch away.
+    /// Separate from `minimized`, so it never touches what you tucked.
+    private var appHidden: Set<ActivityID> = []
+    private func isHidden(_ id: ActivityID) -> Bool { minimized.contains(id) || appHidden.contains(id) }
+
+    func setHiddenByApp(_ id: ActivityID, _ on: Bool) {
+        guard on != appHidden.contains(id) else { return }
+        islandLog.info("app \(on ? "hides" : "shows", privacy: .public) \(id.rawValue, privacy: .public)")
+        if on { appHidden.insert(id) } else { appHidden.remove(id) }
+        if on, state == .peek, peekActivity == id { endPeek() }
+        reevaluate()
+    }
     /// Tucked activities, for the little trace beside the notch.
     @Published private(set) var tuckedIDs: [ActivityID] = []
     /// Hidden for a set time ("Hide for 1 Hour"): news doesn't bring these
@@ -804,6 +831,18 @@ final class IslandController: ObservableObject {
         }
     }
 
+    /// The Teleprompter tab was turned on or off in Settings.
+    func setPrompterTab(_ on: Bool) {
+        guard on != layout.showPrompter else { return }
+        objectWillChange.send()
+        layout.showPrompter = on
+        if !on, selectedTab == .prompter { withAnimation(Motion.small) { selectedTab = .nowPlaying } }
+    }
+
+    /// The teleprompter started or finished presenting: while it is, the
+    /// island stays open when the pointer leaves or a click lands elsewhere.
+    func setPresenting(_ on: Bool) { setHold(.prompter, on) }
+
     /// A drive was attached or the last one removed: the Drives tab
     /// comes and goes with it.
     func setDrivesTab(_ on: Bool) {
@@ -901,6 +940,7 @@ final class IslandController: ObservableObject {
         else if state == .expanded, selectedTab == .mirror { base = layout.expandedMirror }
         else if state == .expanded, selectedTab == .nowPlaying { base = layout.expandedMusic }
         else if state == .expanded, selectedTab == .calendar { base = layout.expandedCalendar }
+        else if state == .expanded, selectedTab == .prompter { base = layout.expandedPrompter }
         else if state == .expanded, selectedTab == .agents { base = layout.expandedAgent }
         else if state == .expanded, selectedTab == .drives { base = layout.expandedDrives }
         else { base = layout.metrics(for: state) }
@@ -940,7 +980,7 @@ final class IslandController: ObservableObject {
     /// through, highest priority first.
     var ongoing: [Activity] {
         activities.values
-            .filter { !$0.isTransient && $0.priority > .ambient && !minimized.contains($0.id) }
+            .filter { !$0.isTransient && $0.priority > .ambient && !isHidden($0.id) }
             .sorted { $0.priority != $1.priority ? $0.priority > $1.priority : $0.since > $1.since }
     }
 
@@ -976,6 +1016,7 @@ final class IslandController: ObservableObject {
         var fresh = IslandLayout(baseNotch: g.notchSize, extraHeight: Self.extraHeight,
                                  mirrorScale: Self.mirrorScale)
         fresh.showDrives = layout.showDrives
+        fresh.showPrompter = layout.showPrompter
         fresh.drivesContent = layout.drivesContent
         fresh.agentContent = layout.agentContent
         fresh.agentUsage = layout.agentUsage
@@ -1076,7 +1117,7 @@ final class IslandController: ObservableObject {
     }
 
     private func reevaluate() {
-        let ranked = activities.values.filter { !minimized.contains($0.id) }.sorted {
+        let ranked = activities.values.filter { !isHidden($0.id) }.sorted {
             $0.priority != $1.priority ? $0.priority > $1.priority : $0.since > $1.since
         }
         if let p = pinnedID, activities[p] == nil || activities[p]?.isTransient == true || minimized.contains(p) {
@@ -1085,7 +1126,7 @@ final class IslandController: ObservableObject {
         var newPrimary = ranked.first
         // The user's pick in the switcher wins, unless a transient alert
         // (HUD, charging) is taking over for a moment.
-        if let p = pinnedID, let pinned = activities[p], newPrimary?.isTransient != true {
+        if let p = pinnedID, !appHidden.contains(p), let pinned = activities[p], newPrimary?.isTransient != true {
             newPrimary = pinned
         }
         // The split bubble is for two ongoing things (music + calendar). A
@@ -1143,7 +1184,8 @@ final class IslandController: ObservableObject {
     /// Briefly grows the island to show more about an activity (e.g. a new
     /// track), then settles back to compact. Ignored while expanded.
     func peek(_ id: ActivityID, duration: TimeInterval = 2.8) {
-        guard state < .drop, let a = activities[id], !minimized.contains(id) || previewing == id else { return }
+        guard state < .drop, let a = activities[id], !appHidden.contains(id),
+              !minimized.contains(id) || previewing == id else { return }
         // A track change doesn't talk over a question; an alert does.
         if let q = askingPeek, q != id, state == .peek, a.priority <= .nowPlaying { return }
         if askingPeek != id { askingPeek = nil }
@@ -1613,7 +1655,7 @@ final class IslandController: ObservableObject {
         case .compact: id = primary?.id
         default: id = nil
         }
-        guard let id, let a = activities[id], !a.isTransient, canPeek(a), !minimized.contains(id) else { return nil }
+        guard let id, let a = activities[id], !a.isTransient, canPeek(a), !isHidden(id) else { return nil }
         return id
     }
 
@@ -2226,6 +2268,9 @@ final class IslandController: ObservableObject {
     }
 
     func clickedOutside() {
+        // Reading from the teleprompter: clicks in other apps (the call,
+        // the slides) leave it open. Pause it to let the island close.
+        if holds.contains(.prompter) { return }
         if state >= .drop { collapse() }
     }
 
@@ -2247,7 +2292,11 @@ final class IslandController: ObservableObject {
     /// Shrinking: content blurs out first, then height, then width.
     /// Every step is a spring retarget, so interrupting mid-way reverses
     /// smoothly from the current position and velocity.
-    private func go(to new: IslandState) {
+    private func go(to target: IslandState) {
+        // Wings with nothing in them are a fat blank notch. A close decided
+        // a frame earlier (see the glass hand-off below) can land after its
+        // activity ended, so settle on what's left now.
+        let new: IslandState = target == .compact && primary == nil ? .idle : target
         // The mirror stays open for as long as it is being resized.
         if tuneKind == .mirrorSize, new != .expanded { return }
         guard new != state else {
@@ -2275,8 +2324,10 @@ final class IslandController: ObservableObject {
             bodyGlass = false
             tabGlass = false
             pendingClose = after(1.0 / 60) { [weak self] in
-                self?.pendingClose = nil
-                self?.go(to: new)
+                guard let self else { return }
+                self.pendingClose = nil
+                // Whatever is showing by then: the activity may have ended.
+                self.go(to: new < .peek ? self.restingState : new)
             }
             return
         }

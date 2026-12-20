@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, nowPlaying, shelf, controls, calendar, agents, about
+    case general, nowPlaying, shelf, controls, calendar, agents, teleprompter, about
     var id: String { rawValue }
 
     var title: String {
@@ -15,6 +15,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .controls: "Volume & Battery"
         case .calendar: "Calendar & Downloads"
         case .agents: "Coding Agents"
+        case .teleprompter: "Teleprompter"
         case .about: "About"
         }
     }
@@ -27,6 +28,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .controls: "speaker.wave.2.fill"
         case .calendar: "calendar"
         case .agents: "asterisk"
+        case .teleprompter: "text.alignleft"
         case .about: "info.circle.fill"
         }
     }
@@ -39,6 +41,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .controls: "Volume, brightness and battery, shown in the notch instead of the middle of the screen."
         case .calendar: "Today's events, meeting alerts and download progress."
         case .agents: "Follow Claude Code's progress beside the notch while it works."
+        case .teleprompter: "Read a script just under the camera, so you keep eye contact on calls and recordings."
         case .about: ""
         }
     }
@@ -51,6 +54,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .controls: .green
         case .calendar: .red
         case .agents: .orange
+        case .teleprompter: .purple
         case .about: .indigo
         }
     }
@@ -80,6 +84,7 @@ struct SettingsView: View {
                     row(.controls)
                     row(.calendar)
                     row(.agents)
+                    row(.teleprompter)
                 }
                 Section {
                     row(.about)
@@ -92,6 +97,19 @@ struct SettingsView: View {
                 .navigationTitle((selection.wrappedValue ?? .general).title)
         }
         .frame(width: 740, height: 560)
+        // "Edit Script…" in the island opens straight to its pane.
+        .onAppear {
+            if let p = SettingsPane.requested {
+                selection.wrappedValue = p
+                SettingsPane.requested = nil
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .lagoonShowSettingsPane)) { note in
+            if let raw = note.object as? String, let p = SettingsPane(rawValue: raw) {
+                selection.wrappedValue = p
+                SettingsPane.requested = nil
+            }
+        }
     }
 
     private func row(_ pane: SettingsPane) -> some View {
@@ -118,6 +136,8 @@ struct SettingsView: View {
             CalendarPane(calendar: modules.calendar)
         case .agents:
             AgentsPane(agents: modules.agents)
+        case .teleprompter:
+            TeleprompterPane(service: modules.teleprompter)
         case .about:
             AboutPane(showOnboarding: showOnboarding)
         }
@@ -722,6 +742,8 @@ private struct AgentsPane: View {
             PaneHeader(pane: .agents)
             Section {
                 Toggle("Show Agent Status", isOn: $prefs.agentsEnabled)
+                Toggle("Hide While Claude Is Open", isOn: $prefs.agentsHideInClaude)
+                    .disabled(!prefs.agentsEnabled)
                 LabeledContent("Claude Code") {
                     if agents.connected {
                         HStack(spacing: 8) {
@@ -737,7 +759,7 @@ private struct AgentsPane: View {
                     Text(error).font(.callout).foregroundStyle(.red)
                 }
             } footer: {
-                Text("Shows Claude Code's progress beside the notch while it works. Hover to see each step. A card appears when it needs you or finishes. Connecting adds a hook to ~/.claude/settings.json and keeps a backup; disconnecting removes only that hook.")
+                Text("Shows Claude Code's progress beside the notch while it works. Hover to see each step. A card appears when it needs you or finishes. While the Claude app is in front, the island steps aside and comes back when you switch to another app. Connecting adds a hook to ~/.claude/settings.json and keeps a backup; disconnecting removes only that hook.")
             }
 
             PlanUsageSection(usage: agents.usage)
@@ -901,6 +923,69 @@ private struct StatusDot: View {
     }
 }
 
+private struct TeleprompterPane: View {
+    @ObservedObject private var prefs = Preferences.shared
+    @ObservedObject var service: TeleprompterService
+
+    var body: some View {
+        Form {
+            PaneHeader(pane: .teleprompter)
+            Section {
+                Toggle("Show Teleprompter", isOn: $prefs.teleprompterEnabled)
+            } footer: {
+                Text("Adds a Teleprompter tab to the island. While it plays, the island stays open when you move the pointer away or click in another app. Pause it to let the island close.")
+            }
+
+            Section {
+                TextEditor(text: $prefs.teleprompterScript)
+                    .font(.system(size: 13))
+                    .scrollContentBackground(.hidden)
+                    .frame(minHeight: 150)
+                    .labelsHidden()
+                HStack {
+                    let words = TeleprompterService.wordCount(prefs.teleprompterScript)
+                    Text(summary(words: words))
+                        .font(.callout)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Paste") { service.paste() }
+                    Button("Clear") { prefs.teleprompterScript = "" }
+                        .disabled(prefs.teleprompterScript.isEmpty)
+                }
+            } header: {
+                Text("Script")
+            } footer: {
+                Text("Changing the script starts it again from the top.")
+            }
+
+            Section {
+                LabeledSlider(title: "Speed", detail: "Words per minute. Most people speak at 130 to 160.",
+                              value: Binding(get: { prefs.teleprompterSpeed },
+                                             set: { prefs.teleprompterSpeed = ($0 / 5).rounded() * 5 }),
+                              range: Preferences.teleprompterSpeeds,
+                              format: { "\(Int($0))" })
+                LabeledSlider(title: "Text Size",
+                              value: Binding(get: { prefs.teleprompterTextSize },
+                                             set: { prefs.teleprompterTextSize = $0.rounded() }),
+                              range: 16...36,
+                              format: { "\(Int($0)) pt" })
+                Toggle("Count Down Before Starting", isOn: $prefs.teleprompterCountdown)
+            } footer: {
+                Text("Drag the script in the island to go back or skip ahead, or double-click it to play and pause. The tortoise and hare buttons change the speed as you read.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func summary(words: Int) -> String {
+        guard words > 0 else { return "No script yet" }
+        let seconds = Int((Double(words) / prefs.teleprompterSpeed * 60).rounded())
+        let time = seconds >= 60 ? "\(seconds / 60) min \(seconds % 60) s" : "\(seconds) s"
+        return "\(words) \(words == 1 ? "word" : "words") · about \(time) at this speed"
+    }
+}
+
 private struct LabeledSlider: View {
     let title: String
     /// What it does, under the title.
@@ -962,6 +1047,11 @@ extension MiniIsland where Content == EmptyView {
 /// Hosts the Settings view in a real app window: while it's open the app
 /// shows in the Dock and app switcher (with its icon), and goes back to
 /// living only in the notch when it closes.
+extension SettingsPane {
+    /// The pane to open on, when Settings is opened from elsewhere.
+    @MainActor static var requested: SettingsPane?
+}
+
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?

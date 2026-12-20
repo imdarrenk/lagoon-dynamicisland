@@ -5,6 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowManager: IslandWindowManager?
     private var menuBar: MenuBarController?
     private var settings: SettingsWindowController?
+    private var paneObserver: NSObjectProtocol?
     private var onboarding: OnboardingWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -29,6 +30,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         self.settings = settings
         menuBar = MenuBarController(windowManager: manager, openSettings: { settings.show() })
+        // A tab asks for its pane ("Edit Script…" on the Teleprompter).
+        paneObserver = NotificationCenter.default.addObserver(forName: .lagoonShowSettingsPane, object: nil,
+                                                              queue: .main) { [weak settings] note in
+            MainActor.assumeIsolated {
+                if let raw = note.object as? String { SettingsPane.requested = SettingsPane(rawValue: raw) }
+                settings?.show()
+            }
+        }
 
         if firstRun { onboarding.show() }
     }

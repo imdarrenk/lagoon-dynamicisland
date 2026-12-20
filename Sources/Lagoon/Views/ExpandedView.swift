@@ -71,6 +71,8 @@ struct ExpandedView: View {
         case .download:
             DownloadTabView(service: modules.downloads)
                 .padding(.top, layout.expandedContentTop)
+        case .prompter:
+            TeleprompterTabView(service: modules.teleprompter, layout: layout)
         }
     }
 }

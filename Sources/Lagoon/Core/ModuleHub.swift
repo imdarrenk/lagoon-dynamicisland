@@ -22,6 +22,7 @@ final class ModuleHub {
     let mirror = MirrorService()
     let unlock: UnlockService
     let privacy: PrivacyService
+    let teleprompter: TeleprompterService
 
     private let prefs = Preferences.shared
     private weak var controller: IslandController?
@@ -43,6 +44,7 @@ final class ModuleHub {
         drives = DrivesService(controller: controller)
         unlock = UnlockService(controller: controller)
         privacy = PrivacyService(controller: controller, mirror: mirror)
+        teleprompter = TeleprompterService(controller: controller)
         self.controller = controller
         // Closing on the mirror: freeze its last frame so the picture
         // shrinks into the notch instead of a blank panel.
@@ -77,6 +79,10 @@ final class ModuleHub {
         toggle(prefs.$calendarEnabled) { $0 ? $1.calendar.start() : $1.calendar.stop() }
         toggle(prefs.$downloadsEnabled) { $0 ? $1.downloads.start() : $1.downloads.stop() }
         toggle(prefs.$agentsEnabled) { $0 ? $1.agents.start() : $1.agents.stop() }
+        toggle(prefs.$teleprompterEnabled) { on, hub in
+            if !on { hub.teleprompter.finish() }
+            hub.controller?.setPrompterTab(on)
+        }
         // Heads-up flips re-arm the calendar (it reads the pref itself).
         prefs.$calendarHeadsUp.dropFirst().removeDuplicates().sink { [weak self] _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.calendar.refresh() } }

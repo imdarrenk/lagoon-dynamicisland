@@ -121,11 +121,43 @@ final class AgentService: ObservableObject {
         if let data = UserDefaults.standard.data(forKey: Self.recentKey),
            let runs = try? JSONDecoder().decode([AgentRun].self, from: data) { recent = runs }
         controller.setDismissAction(.agent) { [weak self] in self?.dismissDone() }
+        watchClaudeApp()
         // Clicking the agent peek goes to the session it shows.
         controller.setPeekTapAction(.agent) { [weak self] in
             guard let self, let s = self.focus, s.host != nil else { return false }
             return self.reveal(host: s.host)
         }
+    }
+
+    // MARK: The Claude app
+
+    static let claudeAppID = "com.anthropic.claudefordesktop"
+    private var appObserver: NSObjectProtocol?
+    private var prefCancellable: AnyCancellable?
+
+    /// While the Claude app is in front you can already see what it's
+    /// doing, so the island steps aside; switching away brings it back.
+    private func watchClaudeApp() {
+        appObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let id = app?.bundleIdentifier
+            MainActor.assumeIsolated { self?.updateClaudeFront(id) }
+        }
+        prefCancellable = Preferences.shared.$agentsHideInClaude.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.updateClaudeFront(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+                }
+            }
+        }
+        updateClaudeFront(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+    }
+
+    private func updateClaudeFront(_ bundleID: String?) {
+        let hide = Preferences.shared.agentsHideInClaude && bundleID == Self.claudeAppID
+        controller.setHiddenByApp(.agent, hide)
     }
 
     // MARK: Going to a session
