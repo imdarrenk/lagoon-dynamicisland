@@ -2,7 +2,8 @@ import AppKit
 import Combine
 
 /// Status-bar icon and a short menu: expand, clipboard history, Settings,
-/// debug triggers and Quit. Preferences live in the Settings window.
+/// and Quit. Preferences live in the Settings window. Debug builds add a
+/// Debug submenu that simulates activities.
 @MainActor
 final class MenuBarController: NSObject, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -76,10 +77,40 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
         menu.addItem(item("Settings…", #selector(openSettingsWindow), key: ","))
+        #if DEBUG
         menu.addItem(debugMenuItem())
+        #endif
         menu.addItem(.separator())
         menu.addItem(item("Quit Lagoon", #selector(quit), key: "q"))
     }
+
+    private func item(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.target = self
+        return item
+    }
+
+    @objc private func toggleExpanded() { controller.toggleExpanded() }
+
+    private var playerName: String? {
+        guard let id = windowManager.modules.nowPlaying.snapshot?.bundleID, !id.isEmpty else { return nil }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+            return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+        }
+        return nil
+    }
+
+    @objc private func hideUntilChange() { if let id = menuActivity { controller.tuck(id) } }
+    @objc private func hideForHour() { if let id = menuActivity { controller.tuck(id, for: 3600) } }
+    @objc private func mutePlayer() { windowManager.modules.nowPlaying.muteCurrentPlayer() }
+    @objc private func showHidden() { controller.restoreMinimized() }
+    @objc private func grantAccessibility() { windowManager.modules.hud.showPermissionPrompt() }
+    @objc private func openHistory() { windowManager.openClipboardHistory() }
+    @objc private func openSettingsWindow() { openSettings() }
+    @objc private func quit() { NSApp.terminate(nil) }
+
+    #if DEBUG
+    // MARK: Debug
 
     private func debugMenuItem() -> NSMenuItem {
         let root = NSMenuItem(title: "Debug", action: nil, keyEquivalent: "")
@@ -103,26 +134,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         return root
     }
 
-    private func item(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
-        item.target = self
-        return item
-    }
-
-    @objc private func toggleExpanded() { controller.toggleExpanded() }
-
-    private var playerName: String? {
-        guard let id = windowManager.modules.nowPlaying.snapshot?.bundleID, !id.isEmpty else { return nil }
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
-            return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
-        }
-        return nil
-    }
-
-    @objc private func hideUntilChange() { if let id = menuActivity { controller.tuck(id) } }
-    @objc private func hideForHour() { if let id = menuActivity { controller.tuck(id, for: 3600) } }
-    @objc private func mutePlayer() { windowManager.modules.nowPlaying.muteCurrentPlayer() }
-    @objc private func showHidden() { controller.restoreMinimized() }
     @objc private func simulateAlert() {
         controller.register(Activity(id: .demoAlert, priority: .charging, lifetime: 3))
     }
@@ -132,7 +143,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func showPeek() {
         if controller.isActive(.nowPlaying) { controller.peek(.nowPlaying) }
     }
-    @objc private func grantAccessibility() { windowManager.modules.hud.showPermissionPrompt() }
     @objc private func simulatePlugged() { windowManager.modules.battery.simulate(.pluggedIn) }
     @objc private func simulateLow() { windowManager.modules.battery.simulate(.low(20)) }
     @objc private func simulateUnplugged() { windowManager.modules.battery.simulate(.unplugged) }
@@ -142,9 +152,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func simulateUnlock() { windowManager.modules.unlock.show() }
     @objc private func simulateDrive() { windowManager.modules.drives.simulate(connect: true) }
     @objc private func simulateDriveGone() { windowManager.modules.drives.simulate(connect: false) }
-    @objc private func openHistory() { windowManager.openClipboardHistory() }
-    @objc private func openSettingsWindow() { openSettings() }
-    @objc private func quit() { NSApp.terminate(nil) }
+    #endif
 
     /// The app icon reduced to a template glyph: the island card with the
     /// artwork square and sound bars cut out. Drawn as a path so it stays

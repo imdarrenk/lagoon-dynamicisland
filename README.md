@@ -80,7 +80,7 @@ scripts/build-app.sh release --run
 
 - Output: `build/Lagoon.app`
 - Build cache: `~/Library/Caches/Lagoon/.build`. It lives there because SwiftPM's build database breaks inside `~/Documents`.
-- `scripts/build-app.sh debug --run` makes a debug build.
+- `scripts/build-app.sh debug --run` makes a debug build, which adds a **Debug** menu for simulating activities.
 
 ### Stable signing (recommended before Phase 4)
 
