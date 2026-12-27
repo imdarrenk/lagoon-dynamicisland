@@ -100,6 +100,28 @@ final class ShelfStore: ObservableObject {
         }
     }
 
+    /// Files Lagoon made itself: they move into the Shelf's folder, which is
+    /// the only place they exist.
+    func addConverted(_ urls: [URL]) throws {
+        let fm = FileManager.default
+        var refs: [FileRef] = []
+        do {
+            for url in urls {
+                let stored = UUID().uuidString + "/" + url.lastPathComponent
+                let home = FileRef.storeDir.appendingPathComponent(stored)
+                try fm.createDirectory(at: home.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.moveItem(at: url, to: home)
+                var ref = FileRef(url: home)
+                ref.stored = stored
+                refs.append(ref)
+            }
+        } catch {
+            deleteFolders(refs.compactMap(\.storedFolder))
+            throw error
+        }
+        add(.files(refs), source: .held, app: nil)
+    }
+
     @discardableResult
     private func add(_ content: ShelfContent, source: ShelfSource, app: String?) -> ShelfItem {
         var item = ShelfItem(content: content, source: source, appBundleID: app)

@@ -70,7 +70,7 @@ struct OnboardingView: View {
                                 text: "Album art in the wings and a full player.")
                         .rise(0.15)
                     FeatureCard(symbol: "tray.full.fill", tint: .blue, title: "Shelf",
-                                text: "Drop files on the notch to hold, share or AirDrop.")
+                                text: "Drop files on the notch to hold, share or convert.")
                         .rise(0.21)
                     FeatureCard(symbol: "doc.on.clipboard.fill", tint: .teal, title: "Clipboard History",
                                 text: Shortcut(stored: Preferences.shared.clipboardHotKey)

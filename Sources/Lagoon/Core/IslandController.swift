@@ -179,7 +179,13 @@ struct IslandLayout: Equatable {
     /// so a few lines of the script show at once.
     var expandedPrompter: IslandMetrics {
         var m = expandedCalendar
-        m.height += 28
+        switch prompterRoom {
+        // No script yet: one row, the prompt and its two buttons.
+        case .empty: m.height = (expandedContentTop + 58 + 18).rounded()
+        case .script: m.height += 28
+        // Writing: room for a few more lines and the Done row.
+        case .editing: m.height += 60
+        }
         return m
     }
 
@@ -309,6 +315,9 @@ struct IslandLayout: Equatable {
     var liveTabs: Set<IslandTab> = []
     var showDrives = false
     var showPrompter = true
+    var prompterRoom: PrompterRoom = .empty
+    /// What's being dragged can be converted: the drop target has a fourth tile.
+    var dropConverts = false
     /// Connected accessories (headphones, keyboards…): the Devices tab
     /// stays while there are any, one row each.
     var showDevices: Bool { deviceRows > 0 }
@@ -324,7 +333,7 @@ struct IslandLayout: Equatable {
 
     /// Drop target: as wide as expanded, a little shorter.
     var drop: IslandMetrics {
-        IslandMetrics(width: expanded.width, height: notch.height + 146,
+        IslandMetrics(width: expanded.width, height: notch.height + (dropConverts ? 180 : 146),
                       topRadius: 12, bottomRadius: 32)
     }
 
@@ -403,6 +412,9 @@ struct IslandLayout: Equatable {
 /// 2. **Visual state** (idle / compact / peek / expanded) with the staged
 ///    shape morphs between them.
 /// Reasons the island must stay open even though the pointer left it.
+/// How much the Teleprompter tab needs: a prompt, the script, or an editor.
+enum PrompterRoom { case empty, script, editing }
+
 enum HoldReason: Hashable {
     /// Dragging a Shelf item out to another app.
     case internalDrag
@@ -843,6 +855,27 @@ final class IslandController: ObservableObject {
     /// island stays open when the pointer leaves or a click lands elsewhere.
     func setPresenting(_ on: Bool) { setHold(.prompter, on) }
 
+    /// The teleprompter's script was added, cleared or opened for editing:
+    /// the island takes the height that needs.
+    func setPrompterRoom(_ room: PrompterRoom) {
+        guard room != layout.prompterRoom else { return }
+        objectWillChange.send()
+        layout.prompterRoom = room
+        guard state == .expanded, selectedTab == .prompter else { return }
+        cancelMorph()
+        withAnimation(Motion.wings) { shape = targetMetrics }
+    }
+
+    /// The drop target grows a little to fit its Convert tile.
+    func setDropConverts(_ on: Bool) {
+        guard on != layout.dropConverts else { return }
+        objectWillChange.send()
+        layout.dropConverts = on
+        guard state == .drop else { return }
+        cancelMorph()
+        withAnimation(Motion.wings) { shape = targetMetrics }
+    }
+
     /// A drive was attached or the last one removed: the Drives tab
     /// comes and goes with it.
     func setDrivesTab(_ on: Bool) {
@@ -1017,6 +1050,8 @@ final class IslandController: ObservableObject {
                                  mirrorScale: Self.mirrorScale)
         fresh.showDrives = layout.showDrives
         fresh.showPrompter = layout.showPrompter
+        fresh.prompterRoom = layout.prompterRoom
+        fresh.dropConverts = layout.dropConverts
         fresh.drivesContent = layout.drivesContent
         fresh.agentContent = layout.agentContent
         fresh.agentUsage = layout.agentUsage
@@ -1823,7 +1858,12 @@ final class IslandController: ObservableObject {
         expand()
     }
 
-    var traceVisible: Bool { !tuckedIDs.isEmpty && state < .peek && !dismissing && !screenLocked }
+    /// Tucking away the only thing running leaves just the bare notch: the
+    /// trace shows once there's something else going on, or several tucked.
+    var traceVisible: Bool {
+        !tuckedIDs.isEmpty && (tuckedIDs.count > 1 || !ongoing.isEmpty)
+            && state < .peek && !dismissing && !screenLocked
+    }
 
     func traceRect(canvasWidth: CGFloat, metrics: IslandMetrics? = nil) -> CGRect {
         let m = metrics ?? targetMetrics

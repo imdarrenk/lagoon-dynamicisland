@@ -85,6 +85,8 @@ final class IslandWindowManager {
         modules.shelfUI.wantsKeyboard = { [weak self] in self?.focusSearch() }
         modules.calendar.takeKeyboard = { [weak self] in self?.takeKeyboard() }
         modules.calendar.releaseKeyboard = { [weak self] in self?.relinquishKey() }
+        modules.teleprompter.takeKeyboard = { [weak self] in self?.takeKeyboard() }
+        modules.teleprompter.releaseKeyboard = { [weak self] in self?.relinquishKey() }
         // Clipboard history shortcut (⌃⌘V unless changed in Settings).
         hotKeySink = prefs.$clipboardHotKey.removeDuplicates().sink { [weak self] stored in
             MainActor.assumeIsolated { self?.registerHotKey(stored) }
@@ -402,7 +404,7 @@ final class IslandWindowManager {
         let inArea = top - p.y < controller.layout.drop.height + 60 && dx < half + 100
 
         if near {
-            drop.dragApproached()
+            drop.dragApproached(dragPasteboard)
             startReleasePolling()
         } else if drop.dragActive {
             inArea ? drop.dragCameBack() : drop.dragLeftArea()
@@ -484,6 +486,17 @@ final class IslandWindowManager {
             // As the level slider it grows a row for the device name.
             if controller.isActive(.hud) { pill.size.height += IslandTabBar.captionRow }
             if pill.insetBy(dx: -6, dy: -8).contains(local) { controller.releaseClickHold(); return true }
+            // Between the island and the narrower pill: an invisible funnel,
+            // so heading down from a corner of the island to a tab doesn't
+            // count as leaving.
+            let island = controller.trimmed(controller.targetMetrics)
+            let top = island.height - 6, bottom = pill.maxY + 8
+            if local.y >= top, local.y <= bottom {
+                let t = (local.y - top) / max(1, bottom - top)
+                let wide = island.width / 2 + 10, narrow = pill.width / 2 + 28
+                let half = wide + (narrow - wide) * t
+                if abs(local.x - panel.frame.width / 2) <= max(half, narrow) { return true }
+            }
             // Clicked a tab and the island shrank: the old pill spot counts too.
             if let held = controller.clickHoldMetrics {
                 let old = controller.layout.tabBarRect(canvasWidth: panel.frame.width, islandHeight: held.height)

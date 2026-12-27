@@ -49,8 +49,9 @@ Lagoon lives in the notch and in the menu bar.
 - **Right-click** an activity to hide it until it changes, hide it for an hour, or mute a music app.
 
 **Tabs**
-- **Now Playing:** artwork, playback controls, scrubbing and an AirPlay button for Music, Spotify and other players. With Music, a Save button takes AirPlay's place and adds the song to Favourites. With Spotify, connect your account in Settings → Now Playing to get a Save button that adds songs to Liked Songs and shows which are already there (you'll need a Client ID from your own app in the Spotify Dashboard, which needs Premium). Click the title to open the app that's playing.
-- **Shelf:** drag files onto the notch to hold them. Drop on **Share** to AirDrop or share them. The Shelf keeps its own copies, so you can eject the disk they came from. Drag them back out whenever you need them, and Lagoon asks whether to remove them.
+- **Now Playing:** artwork, playback controls, scrubbing and an AirPlay button for Music, Spotify and other players. With Music, a Save button takes AirPlay's place and adds the song to Favourites. With Spotify, connect your account in Settings → Now Playing to get a Save button that adds songs to Liked Songs and shows which are already there (you'll need a Client ID from your own app in the Spotify Dashboard, which needs Premium). Click the title to open the app that's playing. While that app is in front, the island steps aside (you can turn this off in Settings).
+- **Shelf:** drag files onto the notch to hold them. Drop on **AirDrop** or **Share** to send them. The Shelf keeps its own copies, so you can eject the disk they came from. Drag them back out whenever you need them, and Lagoon asks whether to remove them.
+- **Convert:** drag pictures, PDFs, video, audio or documents to the notch and choose **Convert**, then drop on a format. For pictures you can then choose a resolution, and for PDFs how far to compress them or a file size to stay under. The converted file goes on your Shelf and the original isn't changed. MP3, and opening formats such as MKV and OGG, need [ffmpeg](https://ffmpeg.org) (`brew install ffmpeg`). Converting a Word file to anything but PDF keeps the text and leaves out pictures.
 - **Calendar:** today's events and a month view. Lagoon gives you a heads-up 10 minutes before a meeting.
 - **Mirror:** a quick camera check before a call.
 - **Claude Code:** see when your Claude Code sessions are working or waiting, and an estimate of your plan usage.
@@ -107,7 +108,7 @@ Sources/Lagoon/
                ArtworkPalette, Visualiser (Core Animation), NowPlayingViews, LibrarySave
   Modules/Shelf/
                ShelfModels, ShelfStore (persistence), ClipboardMonitor, ThumbnailCache,
-               DropCoordinator (drag → drop → absorb), Views/ (DropTargetView, ShelfView,
+               DropCoordinator (drag → drop → absorb), Converter, Views/ (DropTargetView, ShelfView,
                ShelfInteraction)
   Modules/HUD/ MediaKeyTap (CGEventTap), SystemControls (CoreAudio volume,
                DisplayServices / CoreBrightness brightness), HUDService, HUDViews

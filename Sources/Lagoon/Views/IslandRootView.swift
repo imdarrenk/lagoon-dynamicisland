@@ -47,7 +47,7 @@ struct IslandRootView: View {
             .onTapGesture {
                 // While picking a share service, a stray click must not
                 // turn the drop target into the expanded island.
-                if controller.state == .drop, modules.drop.phase != .saved { return }
+                if controller.state == .drop, !modules.drop.tapOpensShelf { return }
                 controller.handleTap()
             }
             // Press and hold a closed event heads-up to peek at it.

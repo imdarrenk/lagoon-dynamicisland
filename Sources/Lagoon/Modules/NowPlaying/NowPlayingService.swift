@@ -48,6 +48,10 @@ final class NowPlayingService: ObservableObject {
     /// Ignores stale updates for a moment after an optimistic local change.
     private var optimisticUntil = Date.distantPast
 
+    private var appObserver: NSObjectProtocol?
+    private var hideInAppLink: AnyCancellable?
+    private var frontApp: String?
+
     var isPlaying: Bool { snapshot?.isPlaying ?? false }
     var hasTrack: Bool { snapshot != nil }
 
@@ -60,6 +64,45 @@ final class NowPlayingService: ObservableObject {
                 self?.refreshSavedState()
             }
         }
+        watchFrontApp()
+    }
+
+    // MARK: The player's own window
+
+    /// While Spotify, Music or whatever's playing is in front, you can see the
+    /// song there, so the island steps aside; switching away brings it back.
+    private func watchFrontApp() {
+        frontApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        appObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let id = app?.bundleIdentifier
+            MainActor.assumeIsolated {
+                self?.frontApp = id
+                self?.updateHiddenByPlayer()
+            }
+        }
+        hideInAppLink = prefs.$nowPlayingHideInApp.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.updateHiddenByPlayer() }
+            }
+        }
+    }
+
+    private func updateHiddenByPlayer() {
+        let player = snapshot?.bundleID ?? ""
+        let hide = prefs.nowPlayingHideInApp && !player.isEmpty && player == frontApp
+            && !Self.isBrowser(player)
+        controller?.setHiddenByApp(.nowPlaying, hide)
+    }
+
+    /// A browser in front says nothing about whether the tab that's playing is
+    /// the one you're looking at, so music from one stays in the island.
+    private static func isBrowser(_ id: String) -> Bool {
+        guard let web = URL(string: "https://example.com") else { return false }
+        return NSWorkspace.shared.urlsForApplications(toOpen: web)
+            .contains { Bundle(url: $0)?.bundleIdentifier == id }
     }
 
     func start() {
@@ -289,6 +332,7 @@ final class NowPlayingService: ObservableObject {
                 self.accent = Self.placeholderAccent
                 self.accent2 = Self.placeholderAccent2
                 self.controller?.remove(.nowPlaying)
+                self.updateHiddenByPlayer()
             }
             return
         }
@@ -337,6 +381,8 @@ final class NowPlayingService: ObservableObject {
         stored.artwork = nil  // don't keep megabytes of bytes around
         let newSong = old?.trackKey != new.trackKey || old?.bundleID != new.bundleID
         if stored != snapshot { snapshot = stored }
+        // Before the activity is registered, so it doesn't flash up first.
+        if old?.bundleID != new.bundleID { updateHiddenByPlayer() }
         if newSong {
             refreshSaved(for: new)
             refreshModes()

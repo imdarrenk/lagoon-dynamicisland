@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 /// The island while something is dragged towards it: AirDrop, Share and
-/// Hold tiles on the left (30 %), the drop zone on the right (70 %). On appear the zone
+/// Hold tiles on the left (30 %), with Convert for files that can become
+/// something else, and the drop zone on the right (70 %). On appear the zone
 /// starts full width and springs aside as the tiles slide in ("split").
 struct DropTargetView: View {
     @ObservedObject var drop: DropCoordinator
@@ -16,7 +17,7 @@ struct DropTargetView: View {
         let zone = isSplit ? l.zone : l.inner
 
         ZStack(alignment: .topLeading) {
-            ForEach(Array(DropCoordinator.Mode.allCases.enumerated()), id: \.offset) { i, mode in
+            ForEach(Array(l.modes.enumerated()), id: \.offset) { i, mode in
                 let t = l.tile(for: mode)
                 OptionTile(mode: mode, drop: drop)
                     .frame(width: t.width, height: t.height)
@@ -27,7 +28,7 @@ struct DropTargetView: View {
                     .animation(Motion.bouncy.delay(Double(i) * 0.04), value: isSplit)
             }
 
-            DropZone(drop: drop)
+            DropZone(drop: drop, layout: l)
                 .frame(width: zone.width, height: zone.height)
                 .offset(x: zone.minX, y: zone.minY)
         }
@@ -72,10 +73,12 @@ private struct OptionTile: View {
 
 private struct DropZone: View {
     @ObservedObject var drop: DropCoordinator
+    let layout: DropLayout
 
     var body: some View {
         let tint = drop.mode?.tint ?? .white
-        let over = drop.hovered == .zone
+        // The formats are the targets when converting, so they light up instead.
+        let over = drop.hovered == .zone && drop.mode != .convert
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         let showBorder = drop.phase == .idle || drop.phase == .hovering
 
@@ -99,6 +102,11 @@ private struct DropZone: View {
         case .absorbing: "absorbing"
         case .saved: "saved"
         case .sharing: "sharing"
+        case .choosing: "choosing"
+        case .tuning: "tuning"
+        case .converting: "converting"
+        case .converted: "converted"
+        case .failed: "failed"
         }
     }
 
@@ -117,9 +125,11 @@ private struct DropZone: View {
                 case .hold:
                     prompt(symbol: "tray.and.arrow.down.fill", title: "Drop to Hold",
                            subtitle: "Add to your Shelf for later", tint: mode.tint)
+                case .convert:
+                    FormatGrid(drop: drop, layout: layout, title: "Drop on a Format")
                 }
             } else {
-                prompt(symbol: "hand.point.left", title: "Choose AirDrop, Share or Hold",
+                prompt(symbol: "hand.point.left", title: layout.modes.contains(.convert) ? "Choose an Option" : "Choose AirDrop, Share or Hold",
                        subtitle: "Or drop here to add to your Shelf", tint: .white.opacity(0.7))
             }
         case .absorbing:
@@ -129,7 +139,58 @@ private struct DropZone: View {
                    subtitle: drop.copying ? "Wait before ejecting the disk" : "Click to open your Shelf", tint: DropCoordinator.Mode.hold.tint)
         case .sharing:
             ShareServiceRow(drop: drop)
+        case .choosing:
+            FormatGrid(drop: drop, layout: layout, title: "Convert \(drop.summary) to",
+                       pick: { drop.pick($0) })
+        case .tuning:
+            OptionGrid(drop: drop, layout: layout)
+        case .converting:
+            converting
+        case .converted:
+            prompt(symbol: "checkmark.circle.fill", title: compresses ? "PDF Compressed" : "Converted to \(drop.target?.title ?? "")",
+                   subtitle: drop.note ?? "Click to open your Shelf", tint: DropCoordinator.Mode.convert.tint)
+        case .failed(let message):
+            prompt(symbol: "exclamationmark.triangle.fill", title: compresses ? "Couldn’t Compress the PDF" : "Couldn’t Convert to \(drop.target?.title ?? "")",
+                   subtitle: message, tint: Color(nsColor: .systemYellow))
         }
+    }
+
+    private var compresses: Bool { drop.allPDFs && drop.target == .pdf }
+
+    private var converting: some View {
+        VStack(spacing: 8) {
+            Text(compresses ? "Compressing…" : "Converting to \(drop.target?.title ?? "")…")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.92))
+            Text(drop.summary)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.white.opacity(0.5))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Capsule().fill(.white.opacity(0.14))
+                .overlay(alignment: .leading) {
+                    GeometryReader { g in
+                        Capsule().fill(DropCoordinator.Mode.convert.tint)
+                            .frame(width: max(g.size.height, g.size.width * drop.progress))
+                    }
+                }
+                .frame(width: 180, height: 5)
+                .animation(Motion.small, value: drop.progress)
+                .accessibilityElement()
+                .accessibilityLabel("Progress")
+                .accessibilityValue("\(Int(drop.progress * 100)) per cent")
+            Button { drop.cancelConversion() } label: {
+                Text("Cancel")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(.white.opacity(0.12)))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(IslandButtonStyle())
+        }
+        .padding(.horizontal, 14)
     }
 
     /// `symbol: nil` draws the AirDrop glyph.
@@ -157,7 +218,199 @@ private struct DropZone: View {
     }
 }
 
-/// A mode's icon: SF Symbols for Share and Hold, the drawn glyph for AirDrop.
+/// What the files can become. While dragging these are places to drop;
+/// afterwards, with `pick`, they're buttons.
+private struct FormatGrid: View {
+    @ObservedObject var drop: DropCoordinator
+    let layout: DropLayout
+    let title: String
+    var pick: ((Converter.Format) -> Void)?
+
+    var body: some View {
+        let zone = layout.zone, count = drop.formats.count
+        let rows = (count + DropLayout.chipColumns - 1) / DropLayout.chipColumns
+        ZStack(alignment: .topLeading) {
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.white.opacity(0.6))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(width: zone.width - 28)
+                .offset(x: 14, y: layout.chipTop(rows) - zone.minY)
+            ForEach(Array(drop.formats.enumerated()), id: \.element) { i, format in
+                let r = layout.chip(i, of: count)
+                Group {
+                    if let pick {
+                        Button { pick(format) } label: { chip(format) }
+                            .buttonStyle(IslandButtonStyle())
+                    } else {
+                        chip(format)
+                    }
+                }
+                .frame(width: r.width, height: r.height)
+                .offset(x: r.minX - zone.minX, y: r.minY - zone.minY)
+            }
+        }
+        .frame(width: zone.width, height: zone.height, alignment: .topLeading)
+    }
+
+    private func chip(_ format: Converter.Format) -> some View {
+        let hovered = drop.hovered == .format(format)
+        let tint = DropCoordinator.Mode.convert.tint
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return Text(format == .pdf && drop.allPDFs ? "Smaller PDF" : format.title)
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundStyle(.white.opacity(hovered ? 1 : 0.85))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(shape.fill(hovered ? tint.opacity(0.38) : .white.opacity(0.09)))
+            .overlay(shape.strokeBorder(hovered ? tint.opacity(0.8) : .white.opacity(0.1), lineWidth: 1))
+            .contentShape(shape)
+            .scaleEffect(hovered ? 1.05 : 1)
+            .animation(Motion.small, value: hovered)
+    }
+}
+
+/// What to settle once a format's picked: a resolution for pictures, or how
+/// far to compress a PDF. One click on any of them starts the conversion.
+private struct OptionGrid: View {
+    @ObservedObject var drop: DropCoordinator
+    let layout: DropLayout
+
+    private var format: Converter.Format { drop.target ?? .pdf }
+    private static let height = DropLayout.chipHeight
+
+    var body: some View {
+        let zone = layout.zone, first = layout.chip(0, of: 6), last = layout.chip(5, of: 6)
+        VStack(spacing: 0) {
+            header.frame(height: DropLayout.chipHeader, alignment: .top)
+            VStack(spacing: DropLayout.tileGap) {
+                if format == .pdf { sizes(column: first.width) } else { resolutions }
+            }
+        }
+        .frame(width: last.maxX - first.minX)
+        .frame(width: zone.width, height: zone.height)
+    }
+
+    private var header: some View {
+        Text(title)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.white.opacity(0.6))
+            .lineLimit(1)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 24)
+            .overlay(alignment: .leading) {
+                Button { drop.backToFormats() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .frame(width: 24, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(IslandButtonStyle())
+                .accessibilityLabel("Back")
+            }
+    }
+
+    private var title: String {
+        if format == .pdf { return drop.fileCount > 1 ? "Choose a size for each PDF" : "Choose a size for the PDF" }
+        return drop.allPictures ? "\(format.title) print resolution, every pixel is kept" : "Choose a resolution for \(format.title)"
+    }
+
+    // MARK: Pictures
+
+    @ViewBuilder
+    private var resolutions: some View {
+        let choices: [Double?] = drop.allPictures ? [nil, 72, 96, 150, 300, 600] : [72, 100, 150, 200, 300, 600]
+        ForEach([0, 3], id: \.self) { start in
+            HStack(spacing: DropLayout.tileGap) {
+                ForEach(choices[start..<start + 3], id: \.self) { ppi in
+                    OptionChip(title: ppi.map { "\(Int($0)) ppi" } ?? "Original") {
+                        drop.convert(to: format, options: .init(ppi: ppi))
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: PDFs
+
+    @ViewBuilder
+    private func sizes(column: CGFloat) -> some View {
+        HStack(spacing: DropLayout.tileGap) {
+            if !drop.allPDFs { size("Uncompressed", "Full quality", .uncompressed) }
+            size("Compressed", "Good quality", .compressed)
+            size("Smallest", "Softer pictures", .smallest)
+        }
+        HStack(spacing: DropLayout.tileGap) {
+            HStack(spacing: 0) {
+                step("minus", "Smaller limit", -1)
+                Text("Under \(Converter.megabytes(drop.limit))")
+                    .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.85))
+                    .contentTransition(.numericText())
+                    .frame(maxWidth: .infinity)
+                step("plus", "Larger limit", 1)
+            }
+            .frame(height: Self.height)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(0.05)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 1))
+            OptionChip(title: drop.allPDFs ? "Compress" : "Convert") {
+                drop.convert(to: .pdf, options: .init(pdf: .under(drop.limit)))
+            }
+            .frame(width: column)
+        }
+    }
+
+    private func size(_ title: String, _ caption: String, _ size: Converter.PDFSize) -> some View {
+        OptionChip(title: title, caption: caption) { drop.convert(to: .pdf, options: .init(pdf: size)) }
+    }
+
+    private func step(_ symbol: String, _ label: String, _ by: Int) -> some View {
+        Button { drop.stepLimit(by) } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(drop.canStepLimit(by) ? 0.85 : 0.25))
+                .frame(width: 40, height: Self.height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(IslandButtonStyle())
+        .disabled(!drop.canStepLimit(by))
+        .accessibilityLabel(label)
+    }
+}
+
+private struct OptionChip: View {
+    let title: String
+    var caption: String?
+    let action: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        Button(action: action) {
+            VStack(spacing: 1) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .minimumScaleFactor(0.8)
+                if let caption {
+                    Text(caption)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.white.opacity(0.5))
+                }
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity)
+            .frame(height: DropLayout.chipHeight)
+            .background(shape.fill(.white.opacity(0.09)))
+            .overlay(shape.strokeBorder(.white.opacity(0.1), lineWidth: 1))
+            .contentShape(shape)
+        }
+        .buttonStyle(IslandButtonStyle())
+    }
+}
+
+/// A mode's icon: SF Symbols for the others, the drawn glyph for AirDrop.
 private struct ModeIcon: View {
     let mode: DropCoordinator.Mode
     let size: CGFloat

@@ -55,6 +55,8 @@ final class Preferences: ObservableObject {
     @Published var calendarHeadsUp: Bool { didSet { defaults.set(calendarHeadsUp, forKey: Keys.calendarHeadsUp) } }
     /// Browser download progress in the wings.
     @Published var downloadsEnabled: Bool { didSet { defaults.set(downloadsEnabled, forKey: Keys.downloadsEnabled) } }
+    /// Music steps out of the island while the app playing it is in front.
+    @Published var nowPlayingHideInApp: Bool { didSet { defaults.set(nowPlayingHideInApp, forKey: Keys.nowPlayingHideInApp) } }
     /// Coding agent (Claude Code) status in the island.
     @Published var agentsEnabled: Bool { didSet { defaults.set(agentsEnabled, forKey: Keys.agentsEnabled) } }
     /// Claude Code steps out of the island while the Claude app is in front.
@@ -125,6 +127,7 @@ final class Preferences: ObservableObject {
         static let agentsEnabled = "agentsEnabled"
         static let teleprompterEnabled = "teleprompterEnabled"
         static let agentsHideInClaude = "agentsHideInClaude"
+        static let nowPlayingHideInApp = "nowPlayingHideInApp"
         static let teleprompterScript = "teleprompterScript"
         static let teleprompterSpeed = "teleprompterSpeed"
         static let teleprompterTextSize = "teleprompterTextSize"
@@ -177,6 +180,7 @@ final class Preferences: ObservableObject {
             Keys.agentsEnabled: true,
             Keys.teleprompterEnabled: true,
             Keys.agentsHideInClaude: true,
+            Keys.nowPlayingHideInApp: true,
             Keys.teleprompterScript: "",
             Keys.teleprompterSpeed: 140.0,
             Keys.teleprompterTextSize: 22.0,
@@ -226,6 +230,7 @@ final class Preferences: ObservableObject {
         agentsEnabled = defaults.bool(forKey: Keys.agentsEnabled)
         teleprompterEnabled = defaults.bool(forKey: Keys.teleprompterEnabled)
         agentsHideInClaude = defaults.bool(forKey: Keys.agentsHideInClaude)
+        nowPlayingHideInApp = defaults.bool(forKey: Keys.nowPlayingHideInApp)
         teleprompterScript = defaults.string(forKey: Keys.teleprompterScript) ?? ""
         teleprompterSpeed = min(Self.teleprompterSpeeds.upperBound,
                                 max(Self.teleprompterSpeeds.lowerBound, defaults.double(forKey: Keys.teleprompterSpeed)))

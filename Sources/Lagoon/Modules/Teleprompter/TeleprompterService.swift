@@ -12,6 +12,13 @@ final class TeleprompterService: ObservableObject {
     @Published private(set) var playing = false
     /// 3, 2, 1 before the script starts from the top.
     @Published private(set) var countdown: Int?
+    /// The script is open for writing in the island.
+    @Published private(set) var editing = false
+    /// Bumped to put the cursor in the editor.
+    @Published private(set) var focusToken = 0
+    /// Set by the window manager: the island takes or gives back the keyboard.
+    var takeKeyboard: (() -> Void)?
+    var releaseKeyboard: (() -> Void)?
 
     /// Scrolled distance at `anchorDate` (while playing) or now (paused).
     /// Not published: the view reads it every frame through `offset(at:)`.
@@ -41,23 +48,36 @@ final class TeleprompterService: ObservableObject {
         }.store(in: &cancellables)
         // A new script starts again from the top.
         prefs.$teleprompterScript.dropFirst().removeDuplicates().sink { [weak self] _ in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.restart() } }
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                self?.restart()
+                self?.updateRoom()
+            } }
         }.store(in: &cancellables)
+        updateRoom()
         // Closed, or moved to another tab: stop presenting (on the next
         // turn, not inside the island's own state change).
         controller.$state.sink { [weak self] s in
             guard s != .expanded else { return }
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.finish() } }
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                self?.finish()
+                self?.endEditing()
+            } }
         }.store(in: &cancellables)
         controller.$selectedTab.sink { [weak self] t in
             guard t != .prompter else { return }
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.finish() } }
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                self?.finish()
+                self?.endEditing()
+            } }
         }.store(in: &cancellables)
     }
 
     var hasScript: Bool { !prefs.teleprompterScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    static func wordCount(_ s: String) -> Int { s.split(whereSeparator: \.isWhitespace).count }
+    /// Words only: Markdown marks (#, -, >, **) on their own don't count.
+    static func wordCount(_ s: String) -> Int {
+        s.split(whereSeparator: \.isWhitespace).filter { $0.contains { $0.isLetter || $0.isNumber } }.count
+    }
 
     /// The scroll speed that reads the chosen words per minute, from how
     /// tall the script is set (so it holds at any text size or width).
@@ -183,6 +203,40 @@ final class TeleprompterService: ObservableObject {
         }
         Haptics.tap()
         prefs.teleprompterScript = s
+    }
+
+    // MARK: Writing
+
+    /// Empties the script; the tab goes back to its prompt.
+    func clear() {
+        finish()
+        endEditing()
+        prefs.teleprompterScript = ""
+    }
+
+    /// Opens the script for writing right in the island.
+    func startEditing() {
+        finish()
+        if !editing {
+            editing = true
+            updateRoom()
+        }
+        takeKeyboard?()
+        focusToken += 1
+    }
+
+    /// The editor was clicked while another app had the keyboard.
+    func focusForTyping() { takeKeyboard?() }
+
+    func endEditing() {
+        guard editing else { return }
+        editing = false
+        releaseKeyboard?()
+        updateRoom()
+    }
+
+    private func updateRoom() {
+        controller.setPrompterRoom(editing ? .editing : hasScript ? .script : .empty)
     }
 
     // MARK: Timing

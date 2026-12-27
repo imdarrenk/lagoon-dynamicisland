@@ -292,8 +292,10 @@ private struct NowPlayingPane: View {
                 if prefs.nowPlayingEnabled && !service.backendName.isEmpty {
                     LabeledContent("Source", value: service.backendName)
                 }
+                Toggle("Hide While the Music App Is Open", isOn: $prefs.nowPlayingHideInApp)
+                    .disabled(!prefs.nowPlayingEnabled)
             } footer: {
-                Text("Music, Spotify and audio from browsers show in the wings, with the full player when the island is open.")
+                Text("Music, Spotify and audio from browsers show in the wings, with the full player when the island is open. When the app that’s playing is in front, the island steps aside until you switch away. Browsers are left out, as you may be on another tab.")
             }
             Section {
                 Picker("Keep Paused Track For", selection: $prefs.pausedLinger) {
@@ -456,7 +458,7 @@ private struct ShelfPane: View {
             Section {
                 Toggle("Drop Files on the Notch", isOn: $prefs.shelfDropEnabled)
             } footer: {
-                Text("Drag files to the notch to AirDrop them, share them or add them to your Shelf. The Shelf keeps its own copies, so you can eject the disk they came from.")
+                Text("Drag files to the notch to AirDrop them, share them, convert them or add them to your Shelf. Converted files go on the Shelf, and the originals aren’t changed. The Shelf keeps its own copies, so you can eject the disk they came from.")
             }
 
             Section {
@@ -956,7 +958,7 @@ private struct TeleprompterPane: View {
             } header: {
                 Text("Script")
             } footer: {
-                Text("Changing the script starts it again from the top.")
+                Text("Markdown works: # for headings, **bold**, *italic*, - for lists and > to dim a line, for stage directions. Changing the script starts it again from the top.")
             }
 
             Section {

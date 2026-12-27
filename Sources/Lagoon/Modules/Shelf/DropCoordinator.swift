@@ -27,27 +27,52 @@ struct DropLayout {
 
     var leftWidth: CGFloat { ((inner.width - Self.gap) * Self.leftFraction).rounded() }
 
-    /// AirDrop, Share and Hold, stacked in the left column.
+    /// Convert is only there for files that can become something else.
+    var modes: [DropCoordinator.Mode] {
+        layout.dropConverts ? [.airDrop, .share, .hold, .convert] : [.airDrop, .share, .hold]
+    }
+
+    /// The modes, stacked in the left column.
     private func tile(_ row: Int) -> CGRect {
-        let h = (inner.height - Self.tileGap * 2) / 3
+        let rows = CGFloat(modes.count)
+        let h = (inner.height - Self.tileGap * (rows - 1)) / rows
         return CGRect(x: inner.minX, y: inner.minY + CGFloat(row) * (h + Self.tileGap), width: leftWidth, height: h)
     }
 
-    var airDropTile: CGRect { tile(0) }
-    var shareTile: CGRect { tile(1) }
-    var holdTile: CGRect { tile(2) }
-
     func tile(for mode: DropCoordinator.Mode) -> CGRect {
         switch mode {
-        case .airDrop: airDropTile
-        case .share: shareTile
-        case .hold: holdTile
+        case .airDrop: tile(0)
+        case .share: tile(1)
+        case .hold: tile(2)
+        case .convert: tile(3)
         }
     }
 
     var zone: CGRect {
         CGRect(x: inner.minX + leftWidth + Self.gap, y: inner.minY,
                width: inner.width - leftWidth - Self.gap, height: inner.height)
+    }
+
+    static let chipColumns = 3
+    static let chipHeight: CGFloat = 44
+    static let chipHeader: CGFloat = 26
+
+    /// One of `count` formats in the zone, in centred rows under a heading.
+    func chip(_ index: Int, of count: Int) -> CGRect {
+        let columns = Self.chipColumns, gap = Self.tileGap, z = zone
+        let row = index / columns, rows = (count + columns - 1) / columns
+        let inRow = CGFloat(min(columns, count - row * columns))
+        let w = (z.width - 28 - gap * CGFloat(columns - 1)) / CGFloat(columns)
+        let rowWidth = inRow * w + (inRow - 1) * gap
+        return CGRect(x: z.midX - rowWidth / 2 + CGFloat(index % columns) * (w + gap),
+                      y: chipTop(rows) + Self.chipHeader + CGFloat(row) * (Self.chipHeight + gap),
+                      width: w, height: Self.chipHeight)
+    }
+
+    /// The top of the heading above the formats.
+    func chipTop(_ rows: Int) -> CGFloat {
+        let h = Self.chipHeader + CGFloat(rows) * Self.chipHeight + CGFloat(rows - 1) * Self.tileGap
+        return zone.midY - h / 2
     }
 
     /// Where dropped things fly to: the camera housing.
@@ -59,14 +84,15 @@ struct DropLayout {
 /// Shelf, or handed to a sharing service).
 @MainActor
 final class DropCoordinator: ObservableObject {
-    enum Mode: Equatable, CaseIterable {
-        case airDrop, share, hold
+    enum Mode: Equatable {
+        case airDrop, share, hold, convert
 
         var tint: Color {
             switch self {
             case .airDrop: Color(nsColor: .systemBlue)
             case .share: Color(nsColor: .systemCyan)
             case .hold: Color(nsColor: .systemOrange)
+            case .convert: Color(nsColor: .systemYellow)
             }
         }
         var symbol: String {
@@ -74,6 +100,7 @@ final class DropCoordinator: ObservableObject {
             case .airDrop: "dot.radiowaves.up.forward"
             case .share: "square.and.arrow.up"
             case .hold: "tray.and.arrow.down"
+            case .convert: "arrow.triangle.2.circlepath"
             }
         }
         var title: String {
@@ -81,12 +108,13 @@ final class DropCoordinator: ObservableObject {
             case .airDrop: "AirDrop"
             case .share: "Share"
             case .hold: "Hold"
+            case .convert: "Convert"
             }
         }
     }
 
     enum Target: Equatable {
-        case tile(Mode), zone
+        case tile(Mode), zone, format(Converter.Format)
     }
 
     enum Phase: Equatable {
@@ -100,6 +128,14 @@ final class DropCoordinator: ObservableObject {
         case saved
         /// Pick a sharing service.
         case sharing
+        /// Dropped on Convert without picking a format: pick one now.
+        case choosing
+        /// A format's picked: how fine should the picture be, or how small the PDF?
+        case tuning
+        case converting
+        /// The converted files are on the Shelf.
+        case converted
+        case failed(String)
     }
 
     struct Flight: Identifiable {
@@ -121,6 +157,25 @@ final class DropCoordinator: ObservableObject {
     /// Files are still being copied onto the Shelf (only once it takes a moment).
     @Published private(set) var copying = false
 
+    /// What the dragged files can become; empty when they can't be converted.
+    @Published private(set) var formats: [Converter.Format] = []
+    /// The format being made, how far along it is, and anything to know about
+    /// the result.
+    @Published private(set) var target: Converter.Format?
+    @Published private(set) var progress: Double = 0
+    @Published private(set) var note: String?
+    /// Only PDFs were dropped, so making a PDF means making a smaller one.
+    @Published private(set) var allPDFs = false
+    /// Only pictures were dropped. Their pixels are kept whatever the resolution.
+    @Published private(set) var allPictures = false
+    var fileCount: Int { convertFiles.count }
+
+    /// The file size a PDF can be kept under, in bytes.
+    static let limits = [500_000] + [1, 2, 3, 4, 5, 8, 10, 15, 20, 25, 50, 100].map { $0 * 1_000_000 }
+    @Published private(set) var limit = 5_000_000
+
+    var tapOpensShelf: Bool { phase == .saved || phase == .converted }
+
     /// A drag that started from our own Shelf; never turns into a drop target.
     private(set) var internalDrag = false
     private(set) var dragActive = false
@@ -134,6 +189,12 @@ final class DropCoordinator: ObservableObject {
     private var resetTask: Task<Void, Never>?
     private var releaseTask: Task<Void, Never>?
     private var phaseTask: Task<Void, Never>?
+    private var convertFiles: [URL] = []
+    /// Conversions outlive the island closing, so they aren't a `phaseTask`.
+    /// `conversionID` is the latest; one it replaced finishes quietly.
+    private var conversion: Task<Void, Never>?
+    private var conversionID: UUID?
+    private var convertHoldTask: Task<Void, Never>?
     private var cancellables: Set<AnyCancellable> = []
 
     init(controller: IslandController, store: ShelfStore) {
@@ -163,17 +224,40 @@ final class DropCoordinator: ObservableObject {
 
     // MARK: Drag lifecycle (from the window manager's global monitors)
 
-    func dragApproached() {
+    func dragApproached(_ pb: NSPasteboard) {
         guard !internalDrag else { return }
         leaveTask?.cancel()
         leaveTask = nil
+        // Another file, while the last one's result is still showing.
+        let again = !dragActive && controller.state == .drop && showsConversion
         dragActive = true
         controller.setHold(.drop, true)
-        if controller.state != .drop {
+        if controller.state != .drop || again {
             resetTask?.cancel()
-            if phase != .hovering { resetNow() }
+            if phase != .hovering { withAnimation(Motion.small) { resetNow() } }
+            controller.setHold(.sharePicker, false)
+            look(at: Self.files(on: pb))
+            controller.setDropConverts(!formats.isEmpty)
             controller.enterDrop()
         }
+    }
+
+    private var showsConversion: Bool {
+        switch phase {
+        case .choosing, .tuning, .converting, .converted, .failed: true
+        default: false
+        }
+    }
+
+    private func look(at files: [URL]) {
+        formats = Converter.formats(for: files)
+        let kinds = files.map(Converter.kind(of:))
+        allPDFs = !formats.isEmpty && kinds.allSatisfy { $0 == .pdf }
+        allPictures = !formats.isEmpty && kinds.allSatisfy { $0 == .image }
+    }
+
+    private static func files(on pb: NSPasteboard) -> [URL] {
+        pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
     }
 
     /// The drag wandered away; close unless it comes back quickly.
@@ -226,14 +310,18 @@ final class DropCoordinator: ObservableObject {
               phase == .idle || phase == .hovering else { return [] }
         let l = dropLayout
         // Tiles get a few points of slack (half the gap between them).
-        let tile = Mode.allCases.first { l.tile(for: $0).insetBy(dx: -5, dy: -Self.tileSlack).contains(p) }
-        let target: Target? = tile.map { .tile($0) } ?? (l.island.contains(p) ? .zone : nil)
+        let tile = l.modes.first { l.tile(for: $0).insetBy(dx: -5, dy: -Self.tileSlack).contains(p) }
+        let format = tile != nil || mode != .convert ? nil : formats.indices.first {
+            l.chip($0, of: formats.count).insetBy(dx: -Self.tileSlack, dy: -Self.tileSlack).contains(p)
+        }.map { formats[$0] }
+        let target: Target? = tile.map { .tile($0) } ?? format.map { .format($0) }
+            ?? (l.island.contains(p) ? .zone : nil)
         if target != hovered {
             withAnimation(Motion.small) {
                 hovered = target
                 if let tile { mode = tile }
             }
-            if tile != nil { Haptics.tap() }
+            if tile != nil || format != nil { Haptics.tap() }
         }
         if phase != .hovering { phase = .hovering }
         return target == nil ? [] : .copy
@@ -246,6 +334,12 @@ final class DropCoordinator: ObservableObject {
     func performDrop(_ pb: NSPasteboard, at p: CGPoint) -> Bool {
         guard controller.state == .drop, let raw = ShelfCapture.read(pb) else { return false }
         let chosen: Mode = if case .tile(let m) = hovered { m } else { mode ?? .hold }
+        let format: Converter.Format? = if case .format(let f) = hovered { f } else { nil }
+        if chosen == .convert {
+            // Taken from what was dropped, not from what was first seen.
+            convertFiles = Self.files(on: pb)
+            look(at: convertFiles)
+        }
         releaseTask?.cancel()
         dragActive = false
         withAnimation(Motion.small) {
@@ -281,6 +375,14 @@ final class DropCoordinator: ObservableObject {
                     withAnimation(Motion.bouncy) { self.phase = .sharing }
                     self.controller.setHold(.sharePicker, true)
                     self.controller.setHold(.drop, false)
+                }
+            case .convert:
+                self.controller.setHold(.sharePicker, true)
+                self.controller.setHold(.drop, false)
+                if let format, self.formats.contains(format) {
+                    self.pick(format)
+                } else {
+                    withAnimation(Motion.bouncy) { self.phase = .choosing }
                 }
             case .share:
                 self.shareItems = raw.shareItems
@@ -339,6 +441,141 @@ final class DropCoordinator: ObservableObject {
         }
     }
 
+    // MARK: Converting
+
+    /// Pictures and PDFs have something to choose first; the rest just start.
+    func pick(_ format: Converter.Format) {
+        switch format {
+        case .png, .jpeg, .heic, .tiff, .pdf:
+            withAnimation(Motion.bouncy) {
+                target = format
+                phase = .tuning
+            }
+        default: convert(to: format)
+        }
+    }
+
+    func backToFormats() {
+        guard phase == .tuning else { return }
+        withAnimation(Motion.bouncy) {
+            target = nil
+            phase = .choosing
+        }
+    }
+
+    func canStepLimit(_ by: Int) -> Bool {
+        Self.limits.firstIndex(of: limit).map { Self.limits.indices.contains($0 + by) } ?? false
+    }
+
+    func stepLimit(_ by: Int) {
+        guard canStepLimit(by), let i = Self.limits.firstIndex(of: limit) else { return }
+        withAnimation(Motion.small) { limit = Self.limits[i + by] }
+    }
+
+    func convert(to format: Converter.Format, options: Converter.Options = .init()) {
+        let files = convertFiles, id = UUID(), name = summary, shrinks = allPDFs
+        guard !files.isEmpty else { return }
+        conversionID = id
+        withAnimation(Motion.bouncy) {
+            target = format
+            progress = 0
+            note = nil
+            phase = .converting
+        }
+        // Quick ones finish in view. A long film doesn't keep the island open
+        // over your work: it closes, and comes back when it's done.
+        holdOpen(for: 4)
+
+        conversion = Task { @MainActor [weak self] in
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("Lagoon-Convert-" + id.uuidString, isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            var made: [URL] = [], note: String?, detail: String?, problem: String?
+            for (i, file) in files.enumerated() {
+                guard !Task.isCancelled else { return }
+                do {
+                    // A folder each, as a.png and a.jpg both become a.pdf.
+                    let own = folder.appendingPathComponent("\(i)", isDirectory: true)
+                    try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+                    let out = try await Converter.convert(file, to: format, options: options, in: own) { part in
+                        let whole = (Double(i) + min(max(part, 0), 1)) / Double(files.count)
+                        DispatchQueue.main.async {
+                            MainActor.assumeIsolated {
+                                guard let self, self.conversionID == id, whole > self.progress else { return }
+                                self.progress = whole
+                            }
+                        }
+                    }
+                    made.append(out.url)
+                    note = out.note ?? note
+                    if files.count == 1 { detail = out.detail }
+                } catch {
+                    problem = (error as? Converter.Failure)?.message ?? error.localizedDescription
+                }
+            }
+            guard let self, !Task.isCancelled else { return }
+            if !made.isEmpty {
+                do { try self.store.addConverted(made) } catch {
+                    made = []
+                    problem = error.localizedDescription
+                }
+            }
+            let missed = files.count - made.count
+            if made.isEmpty {
+                self.show(.failed(problem ?? "Something went wrong"), id: id, format: format, name: name, note: nil,
+                          shrinks: shrinks)
+            } else {
+                self.show(.converted, id: id, format: format, name: name,
+                          note: missed > 0 ? "\(missed) of \(files.count) couldn’t be converted" : note ?? detail, shrinks: shrinks)
+            }
+        }
+    }
+
+    func cancelConversion() {
+        conversion?.cancel()
+        conversionID = nil
+        controller.setHold(.sharePicker, false)
+        controller.collapse()
+    }
+
+    /// Shows how a conversion ended, opening the island again if it had
+    /// closed. Stays quiet if you've moved on to something else in there.
+    private func show(_ result: Phase, id: UUID, format: Converter.Format, name: String, note: String?,
+                      shrinks: Bool) {
+        guard conversionID == id else { return }
+        conversionID = nil
+        let inView = controller.state == .drop
+        guard inView ? phase == .converting
+            : controller.state < .drop && !dragActive && !controller.screenLocked else { return }
+        if !inView {
+            resetTask?.cancel()
+            resetNow()
+            controller.setDropConverts(true)
+        }
+        withAnimation(Motion.bouncy) {
+            mode = .convert
+            target = format
+            allPDFs = shrinks
+            summary = name
+            self.note = note
+            phase = result
+        }
+        if inView { Haptics.heavy() } else { controller.enterDrop() }
+        holdOpen(for: 3)
+    }
+
+    /// Keeps the island open for a while, after which it closes once the
+    /// pointer has left.
+    private func holdOpen(for seconds: Double) {
+        controller.setHold(.sharePicker, true)
+        convertHoldTask?.cancel()
+        convertHoldTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard let self, !Task.isCancelled else { return }
+            self.controller.setHold(.sharePicker, false)
+        }
+    }
+
     // MARK: Absorb flights
 
     private func launchFlights(for raw: RawCapture, from p: CGPoint) {
@@ -377,6 +614,14 @@ final class DropCoordinator: ObservableObject {
 
     private func resetNow() {
         phaseTask?.cancel()
+        convertHoldTask?.cancel()
+        formats = []
+        allPDFs = false
+        allPictures = false
+        convertFiles = []
+        target = nil
+        progress = 0
+        note = nil
         mode = nil
         hovered = nil
         phase = .idle
