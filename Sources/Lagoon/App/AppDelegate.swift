@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        Updates.shared.start()
         if firstRun { onboarding.show() }
     }
 

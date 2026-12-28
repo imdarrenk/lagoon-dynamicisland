@@ -165,6 +165,8 @@ private struct GeneralPane: View {
                 }
             }
 
+            UpdateSection()
+
             Section("Display") {
                 Picker("Show Island On", selection: Binding(get: { prefs.displayID },
                                                             set: { selectDisplay($0) })) {
@@ -274,6 +276,59 @@ private struct GeneralPane: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// The installed version, what the last check found, and the button for it.
+private struct UpdateSection: View {
+    @ObservedObject private var updates = Updates.shared
+    @ObservedObject private var prefs = Preferences.shared
+
+    var body: some View {
+        Section("Software Update") {
+            LabeledContent {
+                HStack(spacing: 10) {
+                    if updates.busy { ProgressView().controlSize(.small) }
+                    if updates.available != nil {
+                        Button("Update and Relaunch") { Task { await updates.install() } }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(updates.busy)
+                    } else {
+                        Button("Check Now") { Task { await updates.check() } }
+                            .disabled(updates.busy)
+                    }
+                }
+            } label: {
+                Text(title)
+                Text(detail)
+                if let release = updates.available {
+                    Link("What’s New", destination: release.page)
+                        .font(.system(size: 11))
+                } else if case .failed = updates.status {
+                    Link("Open GitHub", destination: Updates.releasesPage)
+                        .font(.system(size: 11))
+                }
+            }
+            Toggle(isOn: $prefs.checkForUpdates) {
+                Text("Check for Updates Automatically")
+                Text("Once a day, from Lagoon’s releases on GitHub. Nothing is installed until you choose to.")
+            }
+        }
+    }
+
+    private var title: String {
+        if let release = updates.available { return "Lagoon \(release.version) Is Available" }
+        return "Lagoon \(Updates.currentVersion)"
+    }
+
+    private var detail: String {
+        switch updates.status {
+        case .checking: return "Checking for updates…"
+        case .installing: return "Downloading and installing…"
+        case .failed(let reason): return reason
+        case .upToDate: return "Lagoon is up to date."
+        case .idle: return updates.available == nil ? "Installed on this Mac." : "You have \(Updates.currentVersion)."
+        }
     }
 }
 

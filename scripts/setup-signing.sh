@@ -5,7 +5,10 @@
 # Why: macOS ties privacy permissions (Accessibility, Automation, …) to the
 # app's signature. Ad-hoc signatures change on every build, so you would have
 # to re-grant permissions after each rebuild. A stable local identity fixes that.
-# It is only trusted for code signing on this Mac and is never uploaded anywhere.
+# The private key stays in your keychain. Release zips carry only the public
+# certificate, which Lagoon's updater uses to check that an update is yours.
+# Keep a backup of the identity (Keychain Access › Export): without it, copies
+# already installed will refuse your later releases.
 set -euo pipefail
 
 NAME="Lagoon Local"

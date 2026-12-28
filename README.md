@@ -32,7 +32,9 @@ You can change these at any time in **System Settings › Privacy & Security**.
 
 ### Updating
 
-Download the newer zip, quit Lagoon (menu bar icon › **Quit Lagoon**), replace the copy in Applications and repeat step 4. Your settings and Shelf are kept.
+Lagoon checks its releases on GitHub once a day and puts a dot on the menu bar icon when there's a newer one. Click the icon › **Update to Lagoon…**, then **Update and Relaunch**. Your settings and Shelf are kept. To check yourself or turn the daily check off, go to **Settings… › General › Software Update**.
+
+Version 1.3.0 and earlier can't update themselves. Download the newer zip, quit Lagoon (menu bar icon › **Quit Lagoon**), replace the copy in Applications and repeat step 4. You may need to allow Accessibility again, this once.
 
 ### Uninstalling
 
@@ -69,6 +71,8 @@ scripts/package.sh
 ```
 
 This makes `dist/Lagoon-<version>.zip`. Attach it to a new release on GitHub (**Releases › Draft a new release**). Raise `CFBundleShortVersionString` in `Support/Info.plist` for each release.
+
+Lagoon's updater needs the tag to be `v<version>`, the zip to keep its name, and the release to be marked latest. It only installs builds signed with the certificate in `LagoonUpdateCertificate` (`Support/Info.plist`), so keep a backup of your "Lagoon Local" identity.
 
 With an Apple Developer account, set `LAGOON_DEVELOPER_ID` and `LAGOON_NOTARY_PROFILE` to sign and notarize it, so it opens without step 3. The top of `scripts/package.sh` shows how.
 

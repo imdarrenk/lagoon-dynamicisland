@@ -4,15 +4,20 @@
 #
 #   scripts/package.sh
 #
-# Without a Developer ID the app is ad-hoc signed (your "Lagoon Local"
-# identity is only trusted on your Mac), so people open it once with
-# Open Anyway or by clearing quarantine; see the README.
+# The app is signed with your "Lagoon Local" identity. Installed copies only
+# accept updates signed by it (LagoonUpdateCertificate in Support/Info.plist),
+# and it lets people keep their privacy permissions between versions. It isn't
+# an Apple identity, so people open the first download once with Open Anyway
+# or by clearing quarantine; see the README.
 #
 # With an Apple Developer account, sign and notarize so it opens with a
 # plain double-click:
 #
 #   LAGOON_DEVELOPER_ID="Developer ID Application: Your Name (TEAMID)" \
 #   LAGOON_NOTARY_PROFILE=lagoon scripts/package.sh
+#
+# Copies already installed accept only the old certificate, so change
+# LagoonUpdateCertificate and expect one update by hand when you switch.
 #
 # Make the notary profile once with:
 #   xcrun notarytool store-credentials lagoon --apple-id you@example.com --team-id TEAMID
@@ -24,9 +29,7 @@ DIST="$ROOT/dist"
 DEV_ID="${LAGOON_DEVELOPER_ID:-}"
 PROFILE="${LAGOON_NOTARY_PROFILE:-}"
 
-# Ad-hoc build: a name that matches no identity makes build-app.sh skip
-# the local one.
-LAGOON_SIGN_IDENTITY="__lagoon_adhoc__" "$ROOT/scripts/build-app.sh" release
+"$ROOT/scripts/build-app.sh" release
 
 VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")
 ZIP="$DIST/Lagoon-$VERSION.zip"
@@ -50,6 +53,12 @@ if [[ -n "$DEV_ID" ]]; then
   else
     echo "▸ skipping notarization (set LAGOON_NOTARY_PROFILE)"
   fi
+fi
+
+PIN=$(/usr/libexec/PlistBuddy -c "Print :LagoonUpdateCertificate" "$APP/Contents/Info.plist")
+if ! codesign --verify --strict --deep -R="identifier \"app.lagoon.Lagoon\" and certificate leaf = H\"$PIN\"" "$APP"; then
+  echo "✗ not signed with the certificate in LagoonUpdateCertificate: Lagoon would refuse this update" >&2
+  exit 1
 fi
 
 echo "▸ zipping"

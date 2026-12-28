@@ -113,6 +113,8 @@ final class Preferences: ObservableObject {
     /// Status item in the menu bar (Settings stays reachable from the
     /// Dock, Spotlight or the island's context menu without it).
     @Published var showMenuBarIcon: Bool { didSet { defaults.set(showMenuBarIcon, forKey: Keys.showMenuBarIcon) } }
+    /// Ask GitHub for a newer version once a day.
+    @Published var checkForUpdates: Bool { didSet { defaults.set(checkForUpdates, forKey: Keys.checkForUpdates) } }
 
     private enum Keys {
         static let hudEnabled = "hudEnabled"
@@ -163,6 +165,7 @@ final class Preferences: ObservableObject {
         static let islandHeight = "islandHeight"
         static let meetingLeadMinutes = "meetingLeadMinutes"
         static let showMenuBarIcon = "showMenuBarIcon"
+        static let checkForUpdates = "checkForUpdates"
     }
 
     private init() {
@@ -207,6 +210,7 @@ final class Preferences: ObservableObject {
             Keys.islandHeight: 0.0,
             Keys.meetingLeadMinutes: 10,
             Keys.showMenuBarIcon: true,
+            Keys.checkForUpdates: true,
             Keys.nowPlayingEnabled: true,
             Keys.pausedLinger: 20.0,
             Keys.shelfDropEnabled: true,
@@ -273,6 +277,7 @@ final class Preferences: ObservableObject {
         islandHeight = min(10, max(-4, defaults.double(forKey: Keys.islandHeight)))
         meetingLeadMinutes = min(60, max(1, defaults.integer(forKey: Keys.meetingLeadMinutes)))
         showMenuBarIcon = defaults.bool(forKey: Keys.showMenuBarIcon)
+        checkForUpdates = defaults.bool(forKey: Keys.checkForUpdates)
         clipboardExcludedApps = defaults.stringArray(forKey: Keys.clipboardExcludedApps) ?? []
         mutedPlayers = defaults.stringArray(forKey: Keys.mutedPlayers) ?? []
     }

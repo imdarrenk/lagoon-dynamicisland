@@ -11,6 +11,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let openSettings: () -> Void
     private var controller: IslandController { windowManager.controller }
     private var visibility: AnyCancellable?
+    private var updateBadge: AnyCancellable?
 
     init(windowManager: IslandWindowManager, openSettings: @escaping () -> Void) {
         self.windowManager = windowManager
@@ -24,6 +25,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         statusItem.menu = menu
         visibility = Preferences.shared.$showMenuBarIcon.sink { [weak self] on in
             self?.statusItem.isVisible = on
+        }
+        // A dot on the icon while a newer version is waiting.
+        updateBadge = Updates.shared.$available.sink { [weak self] release in
+            self?.statusItem.button?.image = release == nil ? Self.glyph : Self.glyphWithUpdate
         }
         windowManager.contextMenu = { [weak self] in
             let menu = NSMenu()
@@ -76,6 +81,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
 
         menu.addItem(.separator())
+        if let release = Updates.shared.available {
+            menu.addItem(item("Update to Lagoon \(release.version)…", #selector(showUpdate)))
+        } else {
+            menu.addItem(item("Check for Updates…", #selector(checkForUpdates)))
+        }
         menu.addItem(item("Settings…", #selector(openSettingsWindow), key: ","))
         #if DEBUG
         menu.addItem(debugMenuItem())
@@ -107,6 +117,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func grantAccessibility() { windowManager.modules.hud.showPermissionPrompt() }
     @objc private func openHistory() { windowManager.openClipboardHistory() }
     @objc private func openSettingsWindow() { openSettings() }
+    /// Software Update is in Settings › General.
+    @objc private func showUpdate() {
+        NotificationCenter.default.post(name: .lagoonShowSettingsPane, object: SettingsPane.general.rawValue)
+    }
+    @objc private func checkForUpdates() {
+        showUpdate()
+        Task { await Updates.shared.check() }
+    }
     @objc private func quit() { NSApp.terminate(nil) }
 
     #if DEBUG
@@ -157,7 +175,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     /// The app icon reduced to a template glyph: the island card with the
     /// artwork square and sound bars cut out. Drawn as a path so it stays
     /// crisp at any scale and follows the menu bar's tint.
-    private static let glyph: NSImage = {
+    private static let glyph = makeGlyph(dot: false)
+    private static let glyphWithUpdate = makeGlyph(dot: true)
+
+    private static func makeGlyph(dot: Bool) -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
             let path = NSBezierPath(roundedRect: NSRect(x: 1, y: 3.5, width: 16, height: 11), xRadius: 3.6, yRadius: 3.6)
             path.append(NSBezierPath(roundedRect: NSRect(x: 3.4, y: 6.25, width: 5.5, height: 5.5), xRadius: 1.4, yRadius: 1.4))
@@ -168,10 +189,18 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             path.windingRule = .evenOdd
             NSColor.black.setFill()
             path.fill()
+            if dot {
+                // Cleared around, so it reads apart from the card.
+                let centre = NSRect(x: 12.6, y: 11.6, width: 5, height: 5)
+                NSGraphicsContext.current?.compositingOperation = .clear
+                NSBezierPath(ovalIn: centre.insetBy(dx: -1.2, dy: -1.2)).fill()
+                NSGraphicsContext.current?.compositingOperation = .sourceOver
+                NSBezierPath(ovalIn: centre).fill()
+            }
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = "Lagoon"
+        image.accessibilityDescription = dot ? "Lagoon, update available" : "Lagoon"
         return image
-    }()
+    }
 }
