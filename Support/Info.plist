@@ -19,17 +19,17 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.3.0</string>
+	<string>1.4.0</string>
 	<key>CFBundleVersion</key>
-	<string>4</string>
+	<string>5</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
-	<key>LagoonUpdateCertificate</key>
-	<string>5c831cdd1615a568b81e89c3306201478194331e</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>LagoonUpdateCertificate</key>
+	<string>5c831cdd1615a568b81e89c3306201478194331e</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Lagoon reads the current track from Music or Spotify and sends play, pause and skip commands when the system Now Playing source is unavailable.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
@@ -42,12 +42,12 @@
 	<string>Lagoon shows your camera in the Mirror tab so you can check how you look. Video stays on your Mac and is never recorded.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
 	<string>Lagoon shows the progress of downloads saved to your Downloads folder.</string>
-	<key>NSRemovableVolumesUsageDescription</key>
-	<string>Lagoon copies files you add to the Shelf, so you can eject the disk they came from.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>Lagoon</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Lagoon copies files you add to the Shelf, so you can eject the disk they came from.</string>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
 </dict>
